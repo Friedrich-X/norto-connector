@@ -38,7 +38,8 @@ type Server struct {
 	Now               func() time.Time
 	MinVersion        string
 	FullSyncRequested bool
-	FailAfter         int // > 0: nach so vielen angenommenen Lieferungen antwortet /batches mit 503
+	FailAfter         int       // > 0: nach so vielen angenommenen Lieferungen antwortet /batches mit 503
+	Log               io.Writer // nicht nil: jede Anfrage und jede Lieferung entschlüsselt mitschreiben
 
 	Accepted   int
 	Completed  []string // Datensätze mit abgeschlossenem vollem Abgleich
@@ -84,7 +85,28 @@ func New() *Server {
 	return s
 }
 
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.Log == nil {
+		s.mux.ServeHTTP(w, r)
+		return
+	}
+	rec := &statusRecorder{ResponseWriter: w, status: 200}
+	s.mux.ServeHTTP(rec, r)
+	s.logf("%s  %s %s  %d Byte  -> %d %s", s.Now().Format("15:04:05"), r.Method, r.URL.Path, r.ContentLength, rec.status, http.StatusText(rec.status))
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) { r.status = code; r.ResponseWriter.WriteHeader(code) }
+
+func (s *Server) logf(format string, a ...any) {
+	if s.Log != nil {
+		fmt.Fprintf(s.Log, format+"\n", a...)
+	}
+}
 
 // Code erzeugt einen Kopplungscode, 15 Minuten gültig, einmal nutzbar.
 func (s *Server) Code() string {
@@ -92,6 +114,14 @@ func (s *Server) Code() string {
 	defer s.mu.Unlock()
 	c := randHex(6)
 	s.codes[c] = s.Now().Add(15 * time.Minute)
+	return c
+}
+
+// AddCode legt einen festen Kopplungscode an (für Testumgebungen), gültig 24 Stunden.
+func (s *Server) AddCode(c string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.codes[c] = s.Now().Add(24 * time.Hour)
 	return c
 }
 
@@ -201,6 +231,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, _ *http.Request, _ string, _ *
 	var hb map[string]any
 	json.Unmarshal(body, &hb)
 	s.Heartbeats = append(s.Heartbeats, hb)
+	s.logf("          Herzschlag: %s", body)
 	k := s.keys[0]
 	writeJSON(w, 200, map[string]any{"key_id": k.id, "norto_key": b64(k.priv.PublicKey().Bytes()), "min_version": s.MinVersion, "full_sync_requested": s.FullSyncRequested})
 	s.FullSyncRequested = false
@@ -253,6 +284,7 @@ func (s *Server) batches(w http.ResponseWriter, r *http.Request, id string, c *c
 	}
 	c.lastSeq, c.batches[batchID] = seq, true
 	s.Accepted++
+	s.logf("          Lieferung Nr. %d: %d Byte verschlüsselt, %d Byte gepackt, entschlüsselt:\n%s", seq, len(body), len(packed), indent(plain))
 	writeJSON(w, 202, map[string]string{"key_id": s.keys[0].id})
 }
 
@@ -375,6 +407,7 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request, _ string, _ *c
 	}
 	delete(s.syncs, r.PathValue("id"))
 	s.Completed = append(s.Completed, req.Dataset)
+	s.logf("          voller Abgleich %s abgeschlossen, %d Zeilen; was fehlte, ist jetzt inaktiv", req.Dataset, req.Total)
 	writeJSON(w, 200, map[string]string{"key_id": s.keys[0].id})
 }
 
@@ -400,6 +433,10 @@ func older(v, min string) bool {
 		}
 	}
 	return false
+}
+
+func indent(b []byte) string {
+	return "            " + strings.ReplaceAll(strings.TrimSpace(string(b)), "\n", "\n            ")
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

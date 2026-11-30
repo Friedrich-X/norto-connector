@@ -1,0 +1,7 @@
+datasets:
+  suppliers:
+    query: SELECT * FROM norto_suppliers
+  materials:
+    query: SELECT * FROM norto_materials
+  sources:
+    query: SELECT * FROM norto_sources

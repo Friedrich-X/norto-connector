@@ -1,0 +1,55 @@
+# Testumgebung: Beispiel-ERP (Postgres), Connector (veröffentlichtes Image) und Norto-Gegenstelle.
+# Alle drei hängen in einem abgeschotteten Netz ohne Internet: der Connector erreicht nur ERP und Gegenstelle.
+#
+#   docker compose -f test/compose.yml up -d --build
+#   docker compose -f test/compose.yml logs -f norto              # was ankommt, entschlüsselt
+#   docker compose -f test/compose.yml logs erp | grep norto_read # was der Connector abfragt
+#   docker compose -f test/compose.yml down -v                    # alles weg
+name: norto-test
+
+services:
+  erp:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: admin, POSTGRES_DB: erp }
+    command: [postgres, -c, log_statement=all, -c, "log_line_prefix=[%u] "]
+    volumes: [./init.sql:/docker-entrypoint-initdb.d/init.sql:ro]
+    networks: [kunde]
+    healthcheck: { test: [CMD, pg_isready, -U, postgres, -d, erp], interval: 2s, retries: 30 }
+
+  norto:
+    build: { context: .., target: fake }
+    command: [--addr, "0.0.0.0:8080", --code, test-code, --show]
+    networks:
+      kunde: { aliases: [norto.test] }
+
+  connector:
+    image: ghcr.io/friedrich-x/norto-connector:0
+    restart: unless-stopped
+    depends_on:
+      erp: { condition: service_healthy }
+      norto: { condition: service_started }
+    environment:
+      NORTO_URL: http://norto.test:8080
+      NORTO_ENROLL_CODE: test-code
+      SOURCE_DRIVER: postgres
+      SOURCE_HOST: erp
+      SOURCE_DATABASE: erp
+      SOURCE_USER: norto_read
+      SOURCE_PASSWORD: nur-lesen
+      SOURCE_TLS: "off"
+      SCHEDULE_CHANGES: 1m
+      TZ: Europe/Berlin
+    volumes:
+      - ./connector.yml:/config/connector.yml:ro
+      - daten:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [kunde]
+
+networks:
+  kunde:
+    internal: true # kein Weg nach draußen
+
+volumes:
+  daten:

@@ -69,6 +69,23 @@ cosign verify ghcr.io/friedrich-x/norto-connector:1 \
 - **Quellen:** `sqlserver` (Dynamics AX/NAV/BC, Sage, …) und `postgres` (Odoo, eigene Systeme). MySQL, Oracle, HANA
   und CSV folgen.
 
+## Ausprobieren ohne eigenes ERP
+
+`test/compose.yml` startet ein Beispiel-ERP (Postgres), den Connector (veröffentlichtes Image) und eine
+Norto-Gegenstelle, die alles entschlüsselt anzeigt. Alle drei hängen in einem Netz ohne Internet.
+
+```bash
+cd test && docker compose up -d --build
+docker compose logs -f norto                      # was bei Norto ankommt, entschlüsselt
+docker compose logs erp | grep norto_read         # was der Connector in der Datenbank abfragt
+docker compose exec erp psql -U postgres erp      # Daten ändern, z. B. UPDATE lieferanten SET name = 'Neu' WHERE nr = '70012';
+docker compose exec connector /norto-connector once   # sofort abgleichen statt auf den Zeitplan zu warten
+docker compose down -v                            # alles wieder weg
+```
+
+Die Tabellen enthalten auch IBAN, Umsatz und Einkaufspreise. Sie tauchen in keiner Lieferung auf, weil der Login
+`norto_read` nur die drei Views lesen darf.
+
 ## Entwicklung
 
 ```bash
