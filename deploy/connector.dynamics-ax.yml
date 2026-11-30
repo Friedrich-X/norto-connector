@@ -1,0 +1,26 @@
+# Dynamics AX auf SQL Server. Die Views legt die IT an; der Login norto_read bekommt nur SELECT darauf:
+#   CREATE LOGIN norto_read WITH PASSWORD = '...';
+#   USE AX; CREATE USER norto_read FOR LOGIN norto_read;
+#   GRANT SELECT ON dbo.NORTO_SUPPLIERS TO norto_read;  -- und die anderen drei Views
+datasets:
+  suppliers:
+    query: SELECT * FROM dbo.NORTO_SUPPLIERS
+  sites:
+    query: SELECT * FROM dbo.NORTO_SITES
+  materials:
+    query: SELECT * FROM dbo.NORTO_MATERIALS
+  sources:
+    query: SELECT * FROM dbo.NORTO_SOURCES
+# Wenn die Views die AX-Spaltennamen behalten: Norto-Feld: Spalte der View
+mapping:
+  suppliers:
+    erp_number: ACCOUNTNUM
+    name: NAME
+    country_code: COUNTRYREGIONID   # ISO-3 wie DEU wird zu DE
+    vat_id: VATNUM
+    blocked: BLOCKED                # 0/1 bzw. Nein/Ja
+  materials:
+    article_number: ITEMID
+    name: ITEMNAME
+    material_group: ITEMGROUPID
+    unit: UNITID

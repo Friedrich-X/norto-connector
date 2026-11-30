@@ -1,0 +1,14 @@
+# Odoo auf Postgres. Views mit den Norto-Feldnamen, dann braucht es kein mapping:
+#   CREATE VIEW norto_suppliers AS
+#     SELECT p.ref AS erp_number, p.name, c.code AS country_code, p.vat AS vat_id,
+#            p.street, p.zip AS postal_code, p.city, NOT p.active AS blocked
+#     FROM res_partner p LEFT JOIN res_country c ON c.id = p.country_id
+#     WHERE p.supplier_rank > 0 AND p.ref IS NOT NULL;
+#   CREATE ROLE norto_read LOGIN PASSWORD '...'; GRANT SELECT ON norto_suppliers TO norto_read;
+datasets:
+  suppliers:
+    query: SELECT * FROM norto_suppliers
+  materials:
+    query: SELECT * FROM norto_materials
+  sources:
+    query: SELECT * FROM norto_sources

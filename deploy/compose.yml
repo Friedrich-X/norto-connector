@@ -1,0 +1,19 @@
+# Norto Connector beim Kunden. Start: docker compose up -d   Update: docker compose pull && docker compose up -d
+services:
+  norto-connector:
+    image: ghcr.io/friedrich-x/norto-connector:1
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./connector.yml:/config/connector.yml:ro
+      - norto-data:/data # Schlüssel und Stand, nicht löschen (sonst neu koppeln)
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+volumes:
+  norto-data:

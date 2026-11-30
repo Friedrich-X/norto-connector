@@ -1,0 +1,5 @@
+/data/
+.env
+/norto-connector
+/norto-fake
+.DS_Store
