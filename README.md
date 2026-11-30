@@ -21,7 +21,7 @@ Voraussetzung: ein Server mit Docker (Linux, amd64 oder arm64), der die Datenban
    ```bash
    mkdir norto-connector && cd norto-connector
    curl -LO https://github.com/Friedrich-X/norto-connector/releases/latest/download/compose.yml
-   curl -L -o .env https://github.com/Friedrich-X/norto-connector/releases/latest/download/.env.example
+   curl -L -o .env https://github.com/Friedrich-X/norto-connector/releases/latest/download/env.example
    curl -L -o connector.yml https://github.com/Friedrich-X/norto-connector/releases/latest/download/connector.dynamics-ax.yml
    ```
 3. **`.env` ausfüllen:** Datenbank-Zugang und den **Kopplungscode** aus Norto → Einstellungen → Schnittstellen

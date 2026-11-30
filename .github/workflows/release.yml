@@ -41,6 +41,6 @@ jobs:
           build-args: VERSION=${{ steps.meta.outputs.version }}
       - uses: sigstore/cosign-installer@v3
       - run: cosign sign --yes "$(echo ghcr.io/${{ github.repository }} | tr A-Z a-z)@${{ steps.build.outputs.digest }}"
-      - run: gh release create "$GITHUB_REF_NAME" --generate-notes deploy/compose.yml deploy/.env.example deploy/connector.*.yml
+      - run: gh release create "$GITHUB_REF_NAME" --generate-notes deploy/compose.yml deploy/env.example deploy/connector.*.yml
         env:
           GH_TOKEN: ${{ github.token }}
