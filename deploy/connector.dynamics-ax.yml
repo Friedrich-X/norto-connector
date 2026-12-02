@@ -14,6 +14,7 @@ datasets:
 # Wenn die Views die AX-Spaltennamen behalten: Norto-Feld: Spalte der View
 mapping:
   suppliers:
+    company: DATAAREAID             # Gesellschaft; nötig, wenn Nummern je Gesellschaft gelten
     erp_number: ACCOUNTNUM
     name: NAME
     country_code: COUNTRYREGIONID   # ISO-3 wie DEU wird zu DE

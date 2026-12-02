@@ -59,7 +59,16 @@ func Normalize(spec config.Spec, mapping map[string]string, row source.Row) (key
 	return key, data, errors.Join(errs...)
 }
 
-var iso2 = regexp.MustCompile(`^[A-Z]{2}$`)
+var (
+	iso2     = regexp.MustCompile(`^[A-Z]{2}$`)
+	year     = regexp.MustCompile(`^(19|20)\d{2}$`)
+	currency = regexp.MustCompile(`^[A-Z]{3}$`)
+	decimal  = regexp.MustCompile(`^-?\d{1,15}(\.\d+)?$`)
+	language = regexp.MustCompile(`^[a-z]{2}(-[a-z]{2})?$`)
+	iban     = regexp.MustCompile(`^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$`)
+	bic      = regexp.MustCompile(`^[A-Z0-9]{8}([A-Z0-9]{3})?$`)
+	email    = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
+)
 
 func value(field string, raw any) (any, error) {
 	s := text(raw)
@@ -76,7 +85,12 @@ func value(field string, raw any) (any, error) {
 		}
 		return nil, errors.New("ist kein Ja/Nein-Wert")
 	case "country_code":
-		s = strings.ToUpper(s)
+		// AX kennt Varianten wie „CH-BE“, „NLD-AUT“ oder „GBR Dritt“: zählt nur der Teil vorn
+		parts := strings.FieldsFunc(s, func(r rune) bool { return r == '-' || r == ' ' || r == '_' })
+		if len(parts) == 0 {
+			return nil, errors.New("ist kein ISO-Ländercode")
+		}
+		s = strings.ToUpper(parts[0])
 		if c, ok := countries[s]; ok {
 			s = c
 		}
@@ -86,12 +100,57 @@ func value(field string, raw any) (any, error) {
 		return s, nil
 	case "role":
 		s = strings.ToLower(s)
-		if s != "primary" && s != "secondary" {
-			return nil, errors.New("muss primary oder secondary sein")
+		if !slices.Contains([]string{"primary", "secondary", "quality", "sales", "emergency"}, s) {
+			return nil, errors.New("muss primary, secondary, quality, sales oder emergency sein")
+		}
+		return s, nil
+	case "iban", "bic":
+		// Leerzeichen raus; Unlesbares wird weggelassen statt die Zeile zu verwerfen
+		s = strings.ToUpper(strings.ReplaceAll(s, " ", ""))
+		if (field == "iban" && !iban.MatchString(s)) || (field == "bic" && !bic.MatchString(s)) {
+			return nil, nil
 		}
 		return s, nil
 	case "purchaser_email":
 		return strings.ToLower(s), nil
+	case "email":
+		// Allgemeine Adresse ist oft schlecht gepflegt („info(at)…“); dann eben keine, statt die Zeile zu verwerfen
+		// Mehrere Adressen („a@x.de; b@x.de“) und Reste wie Anführungszeichen oder spitze Klammern
+		parts := strings.FieldsFunc(s, func(r rune) bool { return r == ';' || r == ',' || r == ' ' })
+		if len(parts) == 0 {
+			return nil, nil
+		}
+		if s = strings.ToLower(strings.Trim(parts[0], `'"<>`)); !email.MatchString(s) {
+			return nil, nil
+		}
+		return s, nil
+	case "language":
+		s = strings.ReplaceAll(strings.ToLower(s), "_", "-")
+		if !language.MatchString(s) {
+			return nil, nil
+		}
+		return s, nil
+	case "year":
+		if !year.MatchString(s) {
+			return nil, errors.New("ist kein Jahr")
+		}
+		return s, nil
+	case "currency":
+		if s = strings.ToUpper(s); !currency.MatchString(s) {
+			return nil, errors.New("ist kein Währungscode")
+		}
+		return s, nil
+	case "quantity", "net_amount":
+		if !decimal.MatchString(s) {
+			return nil, errors.New("ist keine Zahl mit Punkt")
+		}
+		if i := strings.IndexByte(s, '.'); i >= 0 { // 160.0000000000 -> 160, höchstens 10 Nachkommastellen
+			s = strings.TrimRight(strings.TrimRight(s[:min(len(s), i+11)], "0"), ".")
+		}
+		if s == "-0" {
+			s = "0"
+		}
+		return s, nil
 	}
 	return s, nil
 }

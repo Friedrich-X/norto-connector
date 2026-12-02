@@ -242,3 +242,31 @@ func TestNormalize(t *testing.T) {
 		t.Fatalf("Fehler nicht erkannt oder Schlüssel verloren: %v %v", key, err)
 	}
 }
+
+func TestNormalizeCompanyAndVolumes(t *testing.T) {
+	key, data, err := Normalize(config.Contract["suppliers"], nil, source.Row{"company": "AT01", "erp_number": "100200", "name": "X",
+		"country_code": "aut-de", "email": "info(at)x.de", "language": "DE_AT"})
+	if err != nil || key["company"] != "AT01" || data["country_code"] != "AT" || data["email"] != nil || data["language"] != "de-at" {
+		t.Fatalf("key %v data %v err %v", key, data, err)
+	}
+	key, data, err = Normalize(config.Contract["purchase_volumes"], nil, source.Row{"company": "AT01", "erp_number": "1", "article_number": "A",
+		"plant_code": nil, "year": int64(2025), "currency": "eur", "unit": "kg", "quantity": []byte("160.0000000000000000"), "net_amount": "-10548.5000"})
+	if err != nil || key["year"] != "2025" || key["currency"] != "EUR" || data["quantity"] != "160" || data["net_amount"] != "-10548.5" {
+		t.Fatalf("key %v data %v err %v", key, data, err)
+	}
+	_, data, _ = Normalize(config.Contract["suppliers"], nil, source.Row{"erp_number": "1", "name": "X", "country_code": "DE", "email": "'A@X.de'; b@x.de"})
+	if data["email"] != "a@x.de" {
+		t.Fatalf("email %v", data["email"])
+	}
+	_, data, _ = Normalize(config.Contract["suppliers"], nil, source.Row{"erp_number": "1", "name": "X", "country_code": "DE", "iban": "at61 1904 3002 3457 3201", "bic": "kaputt"})
+	if data["iban"] != "AT611904300234573201" || data["bic"] != nil {
+		t.Fatalf("iban %v bic %v", data["iban"], data["bic"])
+	}
+	if _, ok := key["plant_code"]; ok {
+		t.Fatal("leerer optionaler Schlüssel gehört nicht in den Schlüssel")
+	}
+	_, _, err = Normalize(config.Contract["purchase_volumes"], nil, source.Row{"erp_number": "1", "year": "2025", "currency": "EUR", "net_amount": "1.234,50"})
+	if err == nil {
+		t.Fatal("Zahl mit Komma muss abgelehnt werden")
+	}
+}

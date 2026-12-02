@@ -39,17 +39,25 @@ func (s Spec) IsKey(f string) bool {
 }
 
 // Order ist die Reihenfolge beim Senden: erst Lieferanten, dann was darauf verweist.
-var Order = []string{"suppliers", "sites", "materials", "sources"}
+var Order = []string{"suppliers", "sites", "contacts", "materials", "sources", "purchase_volumes"}
 
+// Contract: company ist die Gesellschaft (Mandant im ERP, z. B. DATAAREAID in AX). Nötig, wenn dieselbe
+// Kreditorennummer in mehreren Gesellschaften vorkommt; ohne Gesellschaften weglassen.
 var Contract = map[string]Spec{
-	"suppliers": {Key: []string{"erp_number"}, Required: []string{"name", "country_code"},
-		Optional: []string{"vat_id", "street", "postal_code", "city", "purchaser_email", "blocked"}},
-	"sites": {Key: []string{"erp_number", "site_code"}, Required: []string{"name", "country_code"},
+	"suppliers": {Key: []string{"erp_number"}, OptionalKey: []string{"company"}, Required: []string{"name", "country_code"},
+		Optional: []string{"vat_id", "street", "postal_code", "city", "purchaser_email", "blocked", "email", "phone", "language",
+			"payment_terms", "delivery_terms", "delivery_mode", "iban", "bic"}},
+	// Ansprechpartner als Personen; contact_id ist ihre ID im ERP. role: quality bekommt die Anfragen, ohne Angabe sales.
+	"contacts": {Key: []string{"erp_number", "contact_id"}, OptionalKey: []string{"company"}, Required: []string{"name"},
+		Optional: []string{"email", "phone", "role"}},
+	"sites": {Key: []string{"erp_number", "site_code"}, OptionalKey: []string{"company"}, Required: []string{"name", "country_code"},
 		Optional: []string{"street", "postal_code", "city"}},
 	"materials": {Key: []string{"article_number"}, Required: []string{"name"},
 		Optional: []string{"material_group", "unit", "active"}},
-	"sources": {Key: []string{"article_number", "erp_number"}, OptionalKey: []string{"site_code"},
+	"sources": {Key: []string{"article_number", "erp_number"}, OptionalKey: []string{"site_code", "company"},
 		Optional: []string{"role", "supplier_article_number", "active"}},
+	"purchase_volumes": {Key: []string{"erp_number", "year", "currency"}, OptionalKey: []string{"company", "article_number", "plant_code", "unit"},
+		Required: []string{"net_amount"}, Optional: []string{"quantity"}},
 }
 
 // Drivers sind die Quellen, die dieses Programm schon kann.
