@@ -23,5 +23,6 @@ mapping:
   materials:
     article_number: ITEMID
     name: ITEMNAME
-    material_group: ITEMGROUPID
+    material_group_code: ITEMGROUPID   # Norto legt je Artikelgruppe eine Materialgruppe an
+    material_group: ITEMGROUPNAME
     unit: UNITID

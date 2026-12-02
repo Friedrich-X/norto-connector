@@ -53,7 +53,8 @@ var Contract = map[string]Spec{
 	"sites": {Key: []string{"erp_number", "site_code"}, OptionalKey: []string{"company"}, Required: []string{"name", "country_code"},
 		Optional: []string{"street", "postal_code", "city"}},
 	"materials": {Key: []string{"article_number"}, Required: []string{"name"},
-		Optional: []string{"material_group", "unit", "active"}},
+		// material_group_code: Schlüssel der Artikelgruppe im ERP; Norto macht daraus die Materialgruppe (Name aus material_group)
+		Optional: []string{"material_group", "material_group_code", "unit", "active"}},
 	"sources": {Key: []string{"article_number", "erp_number"}, OptionalKey: []string{"site_code", "company"},
 		Optional: []string{"role", "supplier_article_number", "active"}},
 	"purchase_volumes": {Key: []string{"erp_number", "year", "currency"}, OptionalKey: []string{"company", "article_number", "plant_code", "unit"},
