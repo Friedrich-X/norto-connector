@@ -47,11 +47,11 @@ Voraussetzung: ein Server mit Docker (Linux, amd64 oder arm64), der die Datenban
 docker compose pull && docker compose up -d
 ```
 
-`compose.yml` zeigt auf `:1`, also alle Versionen 1.x ohne Brüche. Was sich geändert hat, steht in den
+`compose.yml` zeigt auf `:0`, also jede Version 0.x (vor 1.0 gibt es kein Tag `:1`). Was sich geändert hat, steht in den
 [Releases](../../releases). Signatur prüfen:
 
 ```bash
-cosign verify ghcr.io/friedrich-x/norto-connector:1 \
+cosign verify ghcr.io/friedrich-x/norto-connector:0 \
   --certificate-identity-regexp '^https://github.com/Friedrich-X/norto-connector/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```

@@ -1,7 +1,7 @@
 # Norto Connector beim Kunden. Start: docker compose up -d   Update: docker compose pull && docker compose up -d
 services:
   norto-connector:
-    image: ghcr.io/friedrich-x/norto-connector:1
+    image: ghcr.io/friedrich-x/norto-connector:0
     restart: unless-stopped
     env_file: .env
     volumes:
