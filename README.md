@@ -17,6 +17,8 @@ Voraussetzung: ein Server mit Docker (Linux, amd64 oder arm64), der die Datenban
 
 1. **Login und Views anlegen.** Beispiele für Dynamics AX (SQL Server) und Odoo (Postgres) stehen oben in
    `connector.dynamics-ax.yml` bzw. `connector.odoo.yml`.
+   Am einfachsten tragen Sie in der `connector.yml` unter `tables:` nur die Namen der Views ein; der Connector
+   schickt sie unverändert und Norto filtert, was davon gebraucht wird.
 2. **Dateien holen** (aus dem neuesten [Release](../../releases/latest)):
    ```bash
    mkdir norto-connector && cd norto-connector

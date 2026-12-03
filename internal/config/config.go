@@ -83,6 +83,7 @@ type Dataset struct {
 	Query         string            `yaml:"query"`
 	ChangedColumn string            `yaml:"changed_column"`
 	Mapping       map[string]string `yaml:"-"` // Norto-Feld -> Spalte der Quelle
+	Raw           bool              `yaml:"-"` // aus tables: alle Spalten unverändert, Norto filtert je Firma
 }
 
 type Config struct {
@@ -169,6 +170,7 @@ func loadDatasets(path string) ([]Dataset, error) {
 	var raw struct {
 		Datasets map[string]Dataset           `yaml:"datasets"`
 		Mapping  map[string]map[string]string `yaml:"mapping"`
+		Tables   []string                     `yaml:"tables"`
 	}
 	dec := yaml.NewDecoder(strings.NewReader(string(b)))
 	dec.KnownFields(true)
@@ -205,8 +207,24 @@ func loadDatasets(path string) ([]Dataset, error) {
 		}
 		out = append(out, d)
 	}
+	// Rohdaten: nur der Name der View, der Connector liest SELECT * und schickt jede Zeile unverändert.
+	// Der Name ist ein reiner Bezeichner (geprüft), deshalb darf er in die Abfrage.
+	seen := map[string]bool{}
+	for _, t := range raw.Tables {
+		if !tableName.MatchString(t) {
+			errs = append(errs, fmt.Errorf("connector.yml: tables: %q ist kein Name einer View oder Tabelle (z. B. dbo.NORTO_Lieferanten)", t))
+			continue
+		}
+		name := "raw:" + t[strings.LastIndexByte(t, '.')+1:]
+		if seen[name] {
+			errs = append(errs, fmt.Errorf("connector.yml: tables: %q steht doppelt", t))
+			continue
+		}
+		seen[name] = true
+		out = append(out, Dataset{Name: name, Query: "SELECT * FROM " + t, Raw: true})
+	}
 	if len(out) == 0 && len(errs) == 0 {
-		errs = append(errs, errors.New("connector.yml: kein Datensatz unter datasets"))
+		errs = append(errs, errors.New("connector.yml: kein Datensatz unter datasets oder tables"))
 	}
 	return out, errors.Join(errs...)
 }
@@ -217,6 +235,8 @@ var (
 	// Alles, was schreibt, Rechte ändert, Prozeduren ausführt oder Dateien liest.
 	forbidden    = regexp.MustCompile(`(?i)\b(insert|update|delete|merge|upsert|replace|drop|alter|create|truncate|rename|grant|revoke|deny|exec|execute|call|do|into|copy|declare|set|backup|restore|bulk|openrowset|opendatasource|openquery|openxml|dbcc|shutdown|kill|lock|vacuum|analyze|reindex|cluster|listen|notify|load|import|xp_\w+|sp_\w+|lo_\w+|dblink\w*|pg_read\w*|pg_ls\w*|pg_write\w*|pg_terminate_backend|pg_cancel_backend|pg_sleep\w*|set_config|nextval|setval|waitfor)\b`)
 	startsSelect = regexp.MustCompile(`(?i)^\s*(select|with)\b`)
+	// Schema und Name, je nur Buchstaben, Ziffern und _, z. B. dbo.NORTO_Materialien
+	tableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,59}(\.[A-Za-z_][A-Za-z0-9_]{0,59})?$`)
 )
 
 // ValidateQuery lässt nur eine einzelne lesende Abfrage zu. Die eigentliche Grenze ist der Datenbank-Login mit

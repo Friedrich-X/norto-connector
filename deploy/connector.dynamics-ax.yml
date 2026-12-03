@@ -2,6 +2,14 @@
 #   CREATE LOGIN norto_read WITH PASSWORD = '...';
 #   USE AX; CREATE USER norto_read FOR LOGIN norto_read;
 #   GRANT SELECT ON dbo.NORTO_SUPPLIERS TO norto_read;  -- und die anderen drei Views
+#
+# Einfachster Weg: nur die Views nennen, der Connector schickt sie unverändert und Norto filtert (Rohdaten-Modus).
+# Dann bleibt alles ab "datasets:" weg.
+# tables:
+#   - dbo.NORTO_SUPPLIERS
+#   - dbo.NORTO_MATERIALS
+#
+# Oder je Datensatz eine Abfrage in der Form, die Norto erwartet:
 datasets:
   suppliers:
     query: SELECT * FROM dbo.NORTO_SUPPLIERS

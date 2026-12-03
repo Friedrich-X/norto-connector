@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Friedrich-X/norto-connector/internal/config"
 	"github.com/Friedrich-X/norto-connector/internal/source"
@@ -102,7 +103,13 @@ func (e *Engine) dataset(ctx context.Context, ds config.Dataset, full bool) (Cou
 			return c, err
 		}
 		c.Rows++
-		key, data, nerr := Normalize(spec, ds.Mapping, row)
+		var key, data map[string]any
+		var nerr error
+		if ds.Raw {
+			key, data = Raw(row)
+		} else {
+			key, data, nerr = Normalize(spec, ds.Mapping, row)
+		}
 		var old string
 		var known bool
 		if key != nil { // auch ungültige Zeilen mit gültigem Schlüssel gelten als gesehen, damit sie nicht gelöscht werden
@@ -179,7 +186,7 @@ func (p *Preview) Send(_ context.Context, dataset string, body []byte) error {
 			return err
 		}
 		var err error
-		if f, err = os.OpenFile(filepath.Join(p.Dir, dataset+".ndjson"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err != nil {
+		if f, err = os.OpenFile(filepath.Join(p.Dir, strings.ReplaceAll(dataset, ":", "-")+".ndjson"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err != nil {
 			return err
 		}
 		p.files[dataset] = f

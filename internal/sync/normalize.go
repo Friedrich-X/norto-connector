@@ -1,6 +1,9 @@
 package sync
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -153,6 +156,23 @@ func value(field string, raw any) (any, error) {
 		return s, nil
 	}
 	return s, nil
+}
+
+// Raw nimmt eine Zeile unverändert, nur als Text (Datum ISO, leer = null). Schlüssel ist ihr Prüfwert: eine geänderte
+// Zeile kommt als neue, die alte als gelöscht. Was davon in Norto ankommt, filtert Norto je Firma.
+// ponytail: zwei völlig gleiche Zeilen sind eine; die Views liefern Summen und Stammdaten, keine Einzelbuchungen.
+func Raw(row source.Row) (key, data map[string]any) {
+	data = make(map[string]any, len(row))
+	for c, v := range row {
+		if s := text(v); s != "" {
+			data[c] = s
+		} else {
+			data[c] = nil
+		}
+	}
+	b, _ := json.Marshal(data) // Schlüssel sortiert, also stabil
+	sum := sha256.Sum256(b)
+	return map[string]any{"_row": hex.EncodeToString(sum[:])}, data
 }
 
 // text macht aus jedem Treiberwert einen getrimmten Text; Datum als ISO.

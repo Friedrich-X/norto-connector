@@ -303,7 +303,8 @@ func (s *Server) apply(plain []byte) error {
 		return fmt.Errorf("Kopfzeile fehlt")
 	}
 	spec, ok := config.Contract[hdr.Dataset]
-	if hdr.Schema != 1 || !ok || (hdr.Mode != "delta" && hdr.Mode != "full") || hdr.SyncID == "" || hdr.Part < 1 {
+	raw := strings.HasPrefix(hdr.Dataset, "raw:")
+	if hdr.Schema != 1 || !(ok || raw) || (hdr.Mode != "delta" && hdr.Mode != "full") || hdr.SyncID == "" || hdr.Part < 1 {
 		return fmt.Errorf("Kopfzeile ungültig")
 	}
 	type op struct {
@@ -317,7 +318,11 @@ func (s *Server) apply(plain []byte) error {
 		if err := json.Unmarshal(sc.Bytes(), &o); err != nil {
 			return fmt.Errorf("Zeile %d: %w", len(ops)+2, err)
 		}
-		if err := checkOp(spec, o.Op, o.Key, o.Data); err != nil {
+		check := checkOp
+		if raw {
+			check = checkRaw
+		}
+		if err := check(spec, o.Op, o.Key, o.Data); err != nil {
 			return fmt.Errorf("Zeile %d: %w", len(ops)+2, err)
 		}
 		ops = append(ops, o)
@@ -352,6 +357,26 @@ func (s *Server) apply(plain []byte) error {
 		if fs := s.syncs[hdr.SyncID]; fs != nil {
 			fs.keys[k], fs.lines = true, fs.lines+1
 		}
+	}
+	return nil
+}
+
+// checkRaw: Rohzeilen haben nur ihren Prüfwert als Schlüssel und beliebige Spalten.
+func checkRaw(_ config.Spec, op string, key, data map[string]any) error {
+	if v, _ := key["_row"].(string); len(v) != 64 || len(key) != 1 {
+		return fmt.Errorf("Schlüssel _row fehlt")
+	}
+	switch op {
+	case "delete":
+		if data != nil {
+			return fmt.Errorf("delete mit data")
+		}
+	case "upsert":
+		if len(data) == 0 {
+			return fmt.Errorf("data fehlt")
+		}
+	default:
+		return fmt.Errorf("op %q unbekannt", op)
 	}
 	return nil
 }

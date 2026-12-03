@@ -68,3 +68,19 @@ func TestLoad(t *testing.T) {
 		t.Fatal("http nach außen angenommen")
 	}
 }
+
+func TestLoadTables(t *testing.T) {
+	dir := t.TempDir()
+	yml := filepath.Join(dir, "connector.yml")
+	os.WriteFile(yml, []byte("tables:\n  - dbo.NORTO_Lieferantenstamm\n  - NORTO_Materialien\n"), 0o600)
+	ds, err := loadDatasets(yml)
+	if err != nil || len(ds) != 2 || ds[0].Name != "raw:NORTO_Lieferantenstamm" || ds[0].Query != "SELECT * FROM dbo.NORTO_Lieferantenstamm" || !ds[0].Raw {
+		t.Fatalf("%v %+v", err, ds)
+	}
+	for _, bad := range []string{"dbo.x; DROP TABLE y", "dbo.[x]", "a.b.c", "x--", "NORTO_Materialien\n  - NORTO_Materialien"} {
+		os.WriteFile(yml, []byte("tables:\n  - "+bad+"\n"), 0o600)
+		if _, err := loadDatasets(yml); err == nil {
+			t.Fatalf("%q angenommen", bad)
+		}
+	}
+}

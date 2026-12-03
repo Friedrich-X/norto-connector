@@ -270,3 +270,35 @@ func TestNormalizeCompanyAndVolumes(t *testing.T) {
 		t.Fatal("Zahl mit Komma muss abgelehnt werden")
 	}
 }
+
+// Rohdaten: jede Zeile kommt unverändert an, auch was der Vertrag ablehnen würde; Änderung = neue Zeile, alte gelöscht.
+func TestRawTableSendsEveryRowUnchanged(t *testing.T) {
+	v := setup(t, source.Row{"gesellschaft": "RP01", "lieferantennummer": "301098", "sperrstatuscode": int64(2), "landcode": "Atlantis", "ort": nil},
+		source.Row{"gesellschaft": "RP02", "lieferantennummer": "301098", "sperrstatuscode": int64(0), "landcode": "DEU", "ort": "Wien"})
+	v.e.Datasets = []config.Dataset{{Name: "raw:NORTO_Lieferantenstamm", Query: "SELECT * FROM dbo.NORTO_Lieferantenstamm", Raw: true}}
+	run := func(full bool) Counts {
+		res, err := v.e.Run(context.Background(), full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res["raw:NORTO_Lieferantenstamm"]
+	}
+	if c := run(true); c.Upserts != 2 || c.Invalid != 0 || len(v.f.Completed) != 1 {
+		t.Fatalf("erster Lauf: %+v, completed %v", c, v.f.Completed)
+	}
+	key, data := Raw(v.src.rows[0])
+	r := v.f.Get("raw:NORTO_Lieferantenstamm", `{"_row":"`+key["_row"].(string)+`"}`)
+	if r == nil || r.Data["sperrstatuscode"] != "2" || r.Data["landcode"] != "Atlantis" || r.Data["ort"] != nil || data["ort"] != nil {
+		t.Fatalf("Zeile nicht unverändert: %+v", r)
+	}
+	if c := run(false); c.Upserts != 0 || c.Deletes != 0 {
+		t.Fatalf("ohne Änderung gesendet: %+v", c)
+	}
+	v.src.rows[0]["ort"] = "Graz"
+	if c := run(false); c.Upserts != 1 || c.Deletes != 1 {
+		t.Fatalf("Änderung nicht als neue Zeile: %+v", c)
+	}
+	if r.Active {
+		t.Fatal("alte Fassung der Zeile noch aktiv")
+	}
+}
