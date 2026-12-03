@@ -145,7 +145,7 @@ func (c *Client) EnsureEnrolled(ctx context.Context, code string) error {
 	}
 	// New enrollment: new sequence, next run is a full sync.
 	if err := c.St.Set("connector_id", r.ConnectorID, "private_key", base64.StdEncoding.EncodeToString(priv.Seed()),
-		"norto_key", r.NortoKey.NortoKey, "key_id", r.KeyID, "signing_key", r.SigningKey, "enroll_code_hash", codeHash,
+		"norto_key", r.NortoKey.NortoKey, "key_id", r.KeyID, "signing_key", r.SigningKey, "key_valid_until", strconv.FormatInt(r.ValidUntil, 10), "enroll_code_hash", codeHash,
 		"blocked", "", "sequence", "0", "last_full", ""); err != nil {
 		return err
 	}
@@ -214,7 +214,7 @@ func (c *Client) takeKey(k NortoKey) error {
 		if err := c.verifyKey(k.SigningKey, k); err != nil {
 			return err
 		}
-		if err := c.St.Set("signing_key", k.SigningKey); err != nil {
+		if err := c.St.Set("signing_key", k.SigningKey, "key_valid_until", strconv.FormatInt(k.ValidUntil, 10)); err != nil {
 			return err
 		}
 		pinned = k.SigningKey
@@ -226,11 +226,15 @@ func (c *Client) takeKey(k NortoKey) error {
 		if err := c.verifyKey(pinned, k); err != nil {
 			return err
 		}
+		// A key change must be signed later than the key it replaces, so an old signature cannot roll it back.
+		if last, _ := strconv.ParseInt(c.St.Get("key_valid_until"), 10, 64); k.ValidUntil < last {
+			return fmt.Errorf("%w (older than the current key)", ErrKeySig)
+		}
 	}
 	if _, err := ParseNortoKey(k.NortoKey); err != nil {
 		return fmt.Errorf("key change: %w", err)
 	}
-	if err := c.St.Set("norto_key", k.NortoKey, "key_id", k.KeyID); err != nil {
+	if err := c.St.Set("norto_key", k.NortoKey, "key_id", k.KeyID, "key_valid_until", strconv.FormatInt(k.ValidUntil, 10)); err != nil {
 		return err
 	}
 	c.Log.Info("Norto key changed", "key_id", k.KeyID)
