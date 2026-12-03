@@ -32,7 +32,7 @@ Requirement: a server with Docker (Linux, amd64 or arm64) that reaches the datab
    (`NORTO_ENROLL_CODE`, valid for 1 hour). Put the password in single quotes if it contains `$` or `#`.
 4. **Check without sending anything:**
    ```bash
-   docker compose run --rm norto-connector check     # connection, required fields, row counts
+   docker compose run --rm norto-connector check     # database and Norto reachable, required fields, row counts
    docker compose run --rm norto-connector preview --out - > preview.ndjson   # what would be sent
    ```
 5. **Start:**

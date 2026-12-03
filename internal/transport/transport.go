@@ -198,6 +198,26 @@ func (c *Client) verifyKey(signingKey string, k NortoKey) error {
 	return nil
 }
 
+// Ping checks that Norto is reachable (network, firewall, TLS 1.3) without sending anything.
+func (c *Client) Ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+"/", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "norto-connector/"+c.Version)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode >= 500 {
+		return fmt.Errorf("Norto answered %d", resp.StatusCode)
+	}
+	return nil
+}
+
 // Heartbeat reports the state and takes a new Norto key when key_id changed.
 func (c *Client) Heartbeat(ctx context.Context, s Status) (HeartbeatReply, error) {
 	c.last = s

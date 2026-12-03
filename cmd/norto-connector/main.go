@@ -27,7 +27,7 @@ var version = "dev" // set at build time: -ldflags "-X main.version=1.0.0"
 const usage = `norto-connector <command> [--env .env] [--config connector.yml]
 
   run              keep running on schedule
-  check            test the source, check required fields, count rows
+  check            test the source and the connection to Norto, check required fields, count rows (sends nothing)
   preview [--full] read and compare like run, but only write to DATA_DIR/preview
   once [--full]    one run right now
   status           enrollment, last run, last error (exit 1 on a problem, used by the health check)
@@ -210,11 +210,17 @@ func (a *app) check(ctx context.Context) error {
 		}
 		bad = bad || c.Invalid > 0
 	}
+	if perr := a.client.Ping(ctx); perr != nil {
+		fmt.Printf("%-10s not reachable at %s: %v\n", "norto", a.cfg.NortoURL, perr)
+		bad = true
+	} else {
+		fmt.Printf("%-10s reachable at %s\n", "norto", a.cfg.NortoURL)
+	}
 	if err != nil {
 		return err
 	}
 	if bad {
-		return errors.New("check: invalid rows, see above")
+		return errors.New("check failed, see above")
 	}
 	fmt.Println("ok")
 	return nil

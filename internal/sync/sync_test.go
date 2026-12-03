@@ -8,6 +8,7 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -272,6 +273,19 @@ func TestLegacyConnectorPinsSigningKeyOnHeartbeat(t *testing.T) {
 	}
 	if v.st.Get("signing_key") == "" {
 		t.Fatal("signing key not pinned from heartbeat")
+	}
+}
+
+func TestPing(t *testing.T) {
+	v := setup(t)
+	if err := v.c.Ping(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	v.c.Base = down.URL
+	if v.c.Ping(context.Background()) == nil {
+		t.Fatal("unreachable Norto not reported")
 	}
 }
 
