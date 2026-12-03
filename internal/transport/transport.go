@@ -3,6 +3,7 @@ package transport
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdh"
 	"crypto/ed25519"
@@ -18,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +36,15 @@ var (
 	ErrNotEnrolled = errors.New("not enrolled: put NORTO_ENROLL_CODE from Norto (Settings, Integrations) into .env")
 	ErrKeySig      = errors.New("new Norto key is not signed by Norto; key not accepted")
 )
+
+// BuiltinSigningKey is Norto's public signing key (base64), set at release build time with
+// -ldflags "-X github.com/Friedrich-X/norto-connector/internal/transport.BuiltinSigningKey=...".
+var BuiltinSigningKey string
+
+// LocalHost says whether a host is a local test address (fake server, .local, .test).
+func LocalHost(h string) bool {
+	return h == "localhost" || h == "127.0.0.1" || h == "::1" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".test")
+}
 
 // RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305.
 var (
@@ -88,6 +99,7 @@ type Client struct {
 	Now                   func() time.Time
 	Backoff               time.Duration // first pause, doubles per try
 	Tries                 int
+	Pinned                string // Norto's signing key from the build; empty for local test servers
 
 	last     Status
 	keyStale bool
@@ -98,7 +110,11 @@ func New(base, version, driver string, st *state.Store, log *slog.Logger) *Clien
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13}
 	zenc, _ := zstd.NewWriter(nil)
-	return &Client{Base: base, Version: version, Driver: driver, St: st, Log: log,
+	pinned := BuiltinSigningKey
+	if u, err := url.Parse(base); err == nil && LocalHost(u.Hostname()) {
+		pinned = ""
+	}
+	return &Client{Base: base, Pinned: pinned, Version: version, Driver: driver, St: st, Log: log,
 		HTTP: &http.Client{Transport: tr, Timeout: time.Minute}, Now: time.Now, Backoff: time.Second, Tries: 6, zenc: zenc}
 }
 
@@ -139,8 +155,13 @@ func (c *Client) EnsureEnrolled(ctx context.Context, code string) error {
 	if _, err := ParseNortoKey(r.NortoKey.NortoKey); err != nil {
 		return fmt.Errorf("enroll: %w", err)
 	}
-	// The signing key is pinned here; every later key change must be signed with it.
-	if r.SigningKey != "" && c.verifyKey(r.SigningKey, r.NortoKey) != nil {
+	// Release builds carry Norto's signing key; otherwise it is pinned here. Every later key change must be signed with it.
+	if c.Pinned != "" {
+		r.SigningKey = c.Pinned
+		if err := c.verifyKey(c.Pinned, r.NortoKey); err != nil {
+			return fmt.Errorf("enroll: %w", err)
+		}
+	} else if r.SigningKey != "" && c.verifyKey(r.SigningKey, r.NortoKey) != nil {
 		return fmt.Errorf("enroll: %w", ErrKeySig)
 	}
 	// New enrollment: new sequence, next run is a full sync.
@@ -209,7 +230,7 @@ func (c *Client) Heartbeat(ctx context.Context, s Status) (HeartbeatReply, error
 // takeKey stores a new Norto key. With a pinned signing key it must carry Norto's signature. Connectors enrolled
 // before signatures existed pin the signing key from the first heartbeat that has one.
 func (c *Client) takeKey(k NortoKey) error {
-	pinned := c.St.Get("signing_key")
+	pinned := cmp.Or(c.Pinned, c.St.Get("signing_key"))
 	if pinned == "" && k.SigningKey != "" {
 		if err := c.verifyKey(k.SigningKey, k); err != nil {
 			return err

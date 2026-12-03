@@ -112,12 +112,12 @@ func (s *Server) logf(format string, a ...any) {
 	}
 }
 
-// Code creates an enrollment code, valid for 15 minutes, usable once.
+// Code creates an enrollment code, valid for 1 hour, usable once.
 func (s *Server) Code() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := randHex(6)
-	s.codes[c] = s.Now().Add(15 * time.Minute)
+	s.codes[c] = s.Now().Add(time.Hour)
 	return c
 }
 

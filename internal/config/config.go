@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/Friedrich-X/norto-connector/internal/transport"
 )
 
 // Spec describes one dataset of the contract with Norto.
@@ -155,8 +157,7 @@ func checkNortoURL(raw string) error {
 		return fmt.Errorf("NORTO_URL %q is not a valid address", raw)
 	}
 	h := u.Hostname()
-	local := h == "localhost" || h == "127.0.0.1" || h == "::1" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".test")
-	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+	if u.Scheme != "https" && !(u.Scheme == "http" && transport.LocalHost(h)) {
 		return errors.New("NORTO_URL must be https (http only for localhost, .local, .test)")
 	}
 	return nil

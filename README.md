@@ -9,7 +9,8 @@ encrypted to Norto.
 - **Read only:** a separate database login with read access to the views you release, nothing else.
 - **Credentials stay with you** (only in `.env`, never logged, never sent).
 - **End-to-end encrypted and signed** (HPKE per RFC 9180, Ed25519), on top of TLS 1.3. Norto signs every encryption
-  key it hands out; the connector pins Norto's signing key at enrollment and refuses unsigned key changes.
+  key it hands out. Norto's public signing key is built into every release image, so the connector only accepts keys
+  Norto signed, even at enrollment.
 - **Open code, signed image:** every version is a tag in this repo, the image in GHCR is signed with cosign.
 
 ## Installation (about 10 minutes)
@@ -28,7 +29,7 @@ Requirement: a server with Docker (Linux, amd64 or arm64) that reaches the datab
    curl -L -o connector.yml https://github.com/Friedrich-X/norto-connector/releases/latest/download/connector.dynamics-ax.yml
    ```
 3. **Fill in `.env`:** database access and the **enrollment code** from Norto, Settings, Integrations
-   (`NORTO_ENROLL_CODE`, valid for 15 minutes). Put the password in single quotes if it contains `$` or `#`.
+   (`NORTO_ENROLL_CODE`, valid for 1 hour). Put the password in single quotes if it contains `$` or `#`.
 4. **Check without sending anything:**
    ```bash
    docker compose run --rm norto-connector check     # connection, required fields, row counts

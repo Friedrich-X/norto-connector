@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"io"
 	"iter"
@@ -232,6 +233,34 @@ func TestKeyChangeSignedBeforeCurrentKeyIsRejected(t *testing.T) {
 	}
 	if v.st.Get("key_id") != old {
 		t.Fatal("rolled back key taken")
+	}
+}
+
+func TestBuiltinSigningKeyDecidesAtEnrollment(t *testing.T) {
+	f := fake.New()
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	enroll := func(pinned ed25519.PublicKey) error {
+		st, err := state.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		c := transport.New(srv.URL, "1.0.0", "sqlserver", st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		c.Pinned = base64.StdEncoding.EncodeToString(pinned)
+		return c.EnsureEnrolled(context.Background(), f.Code())
+	}
+	other, _, _ := ed25519.GenerateKey(nil) // a server that is not Norto signs with its own key
+	if err := enroll(other); !errors.Is(err, transport.ErrKeySig) {
+		t.Fatalf("want ErrKeySig, got %v", err)
+	}
+	if err := enroll(f.Signer.Public().(ed25519.PublicKey)); err != nil {
+		t.Fatal(err)
+	}
+	transport.BuiltinSigningKey = "x"
+	defer func() { transport.BuiltinSigningKey = "" }()
+	if transport.New("http://norto.test", "", "", nil, nil).Pinned != "" || transport.New("https://connect.norto.ai", "", "", nil, nil).Pinned != "x" {
+		t.Fatal("built-in key must apply to Norto and not to local test servers")
 	}
 }
 

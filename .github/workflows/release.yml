@@ -16,6 +16,10 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with: { go-version-file: go.mod }
+      - name: Norto signing key must be set
+        run: test -n "$SIGNING_KEY" || { echo "set the repository variable NORTO_SIGNING_PUBLIC_KEY"; exit 1; }
+        env:
+          SIGNING_KEY: ${{ vars.NORTO_SIGNING_PUBLIC_KEY }}
       - run: go vet ./... && go test ./...
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -39,7 +43,9 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: VERSION=${{ steps.meta.outputs.version }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            SIGNING_KEY=${{ vars.NORTO_SIGNING_PUBLIC_KEY }}
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
       - run: cosign sign --yes "$(echo ghcr.io/${{ github.repository }} | tr A-Z a-z)@${{ steps.build.outputs.digest }}"
       - run: gh release create "$GITHUB_REF_NAME" --generate-notes deploy/compose.yml deploy/env.example deploy/connector.*.yml
