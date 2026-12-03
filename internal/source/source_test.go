@@ -14,11 +14,11 @@ import (
 	"github.com/Friedrich-X/norto-connector/internal/config"
 )
 
-// Je Treiber gegen einen echten Datenbank-Container: View anlegen, Login nur mit Leserecht, über Source lesen.
+// Per driver against a real database container: create a view, a read-only login, read through Source.
 
 func TestSQLServer(t *testing.T) {
 	if testing.Short() {
-		t.Skip("braucht Docker")
+		t.Skip("needs Docker")
 	}
 	testcontainers.SkipIfProviderIsNotHealthy(t)
 	ctx := context.Background()
@@ -47,23 +47,23 @@ func TestSQLServer(t *testing.T) {
 
 	rows := collect(t, src, "SELECT * FROM dbo.NORTO_SUPPLIERS ORDER BY ACCOUNTNUM")
 	if len(rows) != 2 || rows[0]["accountnum"] != "70012" || rows[0]["name"] != "  Folien AG  " || rows[1]["blocked"] != int64(1) {
-		t.Fatalf("Zeilen falsch: %#v", rows)
+		t.Fatalf("rows wrong: %#v", rows)
 	}
 	if _, ok := rows[0]["modifieddatetime"].(time.Time); !ok || rows[1]["modifieddatetime"] != nil {
-		t.Fatalf("Datum falsch: %#v", rows)
+		t.Fatalf("date wrong: %#v", rows)
 	}
-	// Der Login sieht nur die View.
+	// The login only sees the view.
 	if _, err := collectErr(src, "SELECT * FROM dbo.VENDTABLE"); err == nil {
-		t.Fatal("Tabelle hinter der View lesbar")
+		t.Fatal("table behind the view is readable")
 	}
 	if _, err := collectErr(src, "DELETE FROM dbo.NORTO_SUPPLIERS"); err == nil || !strings.Contains(err.Error(), "SELECT") {
-		t.Fatalf("DELETE nicht abgelehnt: %v", err)
+		t.Fatalf("DELETE not rejected: %v", err)
 	}
 }
 
 func TestPostgres(t *testing.T) {
 	if testing.Short() {
-		t.Skip("braucht Docker")
+		t.Skip("needs Docker")
 	}
 	testcontainers.SkipIfProviderIsNotHealthy(t)
 	ctx := context.Background()
@@ -78,11 +78,11 @@ func TestPostgres(t *testing.T) {
 		`CREATE TABLE res_partner (ref text, name text, country text, write_date timestamp)`,
 		`INSERT INTO res_partner VALUES ('70012', 'Folien AG', 'DE', '2026-11-30 08:15'), ('70013', 'Kartonwerk', 'AT', NULL)`,
 		`CREATE VIEW norto_suppliers AS SELECT ref AS erp_number, name, country AS country_code, write_date FROM res_partner`,
-		// Eine Funktion, die schreibt: kommt durch die Prüfung der Abfrage, muss an der lesenden Transaktion scheitern.
+		// A function that writes: passes the query check, must fail in the read-only transaction.
 		`CREATE FUNCTION norto_writes() RETURNS int LANGUAGE sql AS $$ INSERT INTO res_partner(ref) VALUES ('x') RETURNING 1 $$`,
 		`CREATE ROLE norto_read LOGIN PASSWORD 'read'`,
 		`GRANT SELECT ON norto_suppliers TO norto_read`,
-		`GRANT INSERT ON res_partner TO norto_read`, // absichtlich zu viel Recht, damit nur die Transaktion schützt
+		`GRANT INSERT ON res_partner TO norto_read`, // too much permission on purpose, so only the transaction protects
 	)
 	host, _ := c.Host(ctx)
 	port, _ := c.MappedPort(ctx, "5432/tcp")
@@ -94,10 +94,10 @@ func TestPostgres(t *testing.T) {
 
 	rows := collect(t, src, "SELECT * FROM norto_suppliers ORDER BY erp_number")
 	if len(rows) != 2 || rows[0]["erp_number"] != "70012" || rows[1]["country_code"] != "AT" {
-		t.Fatalf("Zeilen falsch: %#v", rows)
+		t.Fatalf("rows wrong: %#v", rows)
 	}
 	if _, err := collectErr(src, "SELECT norto_writes()"); err == nil || !strings.Contains(err.Error(), "read-only") {
-		t.Fatalf("Schreiben in lesender Transaktion möglich: %v", err)
+		t.Fatalf("write possible in read-only transaction: %v", err)
 	}
 }
 

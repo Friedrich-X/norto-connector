@@ -1,45 +1,46 @@
 # Norto Connector
 
-Ein kleiner Container in Ihrem Netz. Er liest Lieferanten, Werke, Materialien und Bezugsquellen aus Ihrem ERP und
-schickt sie verschlüsselt an Norto.
+A small container in your network. It reads suppliers, sites, materials and sources from your ERP and sends them
+encrypted to Norto.
 
-- **Nur ausgehend:** HTTPS (443) zu `connect.norto.ai`. Keine offenen Ports, kein VPN, Norto greift nie in Ihr Netz.
-- **Sie bestimmen, was gelesen wird:** die Abfragen stehen bei Ihnen in `connector.yml`. Norto kann keine Abfragen
-  schicken oder ändern. Der Connector führt nur `SELECT` aus und lehnt alles andere beim Start ab.
-- **Nur lesen:** eigener Datenbank-Login mit Leserecht nur auf die Views, die Sie freigeben.
-- **Zugangsdaten bleiben bei Ihnen** (nur in der `.env`, nie geloggt, nie gesendet).
-- **Ende-zu-Ende verschlüsselt und signiert** (HPKE nach RFC 9180, Ed25519), zusätzlich zu TLS 1.3.
-- **Offener Code, signiertes Image:** jede Version ist ein Tag in diesem Repo, das Image in GHCR ist mit cosign signiert.
+- **Outbound only:** HTTPS (443) to `connect.norto.ai`. No open ports, no VPN, Norto never reaches into your network.
+- **You decide what is read:** the queries live with you in `connector.yml`. Norto cannot send or change queries.
+  The connector only runs `SELECT` and refuses anything else at startup.
+- **Read only:** a separate database login with read access to the views you release, nothing else.
+- **Credentials stay with you** (only in `.env`, never logged, never sent).
+- **End-to-end encrypted and signed** (HPKE per RFC 9180, Ed25519), on top of TLS 1.3. Norto signs every encryption
+  key it hands out; the connector pins Norto's signing key at enrollment and refuses unsigned key changes.
+- **Open code, signed image:** every version is a tag in this repo, the image in GHCR is signed with cosign.
 
-## Installation (etwa 10 Minuten)
+## Installation (about 10 minutes)
 
-Voraussetzung: ein Server mit Docker (Linux, amd64 oder arm64), der die Datenbank und `connect.norto.ai:443` erreicht.
+Requirement: a server with Docker (Linux, amd64 or arm64) that reaches the database and `connect.norto.ai:443`.
 
-1. **Login und Views anlegen.** Beispiele für Dynamics AX (SQL Server) und Odoo (Postgres) stehen oben in
-   `connector.dynamics-ax.yml` bzw. `connector.odoo.yml`.
-   Am einfachsten tragen Sie in der `connector.yml` unter `tables:` nur die Namen der Views ein; der Connector
-   schickt sie unverändert und Norto filtert, was davon gebraucht wird.
-2. **Dateien holen** (aus dem neuesten [Release](../../releases/latest)):
+1. **Create login and views.** Examples for Dynamics AX (SQL Server) and Odoo (Postgres) are at the top of
+   `connector.dynamics-ax.yml` and `connector.odoo.yml`.
+   The simplest way is to list only the view names under `tables:` in `connector.yml`; the connector sends them
+   unchanged and Norto filters what it needs.
+2. **Get the files** (from the latest [release](../../releases/latest)):
    ```bash
    mkdir norto-connector && cd norto-connector
    curl -LO https://github.com/Friedrich-X/norto-connector/releases/latest/download/compose.yml
    curl -L -o .env https://github.com/Friedrich-X/norto-connector/releases/latest/download/env.example
    curl -L -o connector.yml https://github.com/Friedrich-X/norto-connector/releases/latest/download/connector.dynamics-ax.yml
    ```
-3. **`.env` ausfüllen:** Datenbank-Zugang und den **Kopplungscode** aus Norto → Einstellungen → Schnittstellen
-   (`NORTO_ENROLL_CODE`, 15 Minuten gültig).
-4. **Prüfen, ohne etwas zu senden:**
+3. **Fill in `.env`:** database access and the **enrollment code** from Norto, Settings, Integrations
+   (`NORTO_ENROLL_CODE`, valid for 15 minutes). Put the password in single quotes if it contains `$` or `#`.
+4. **Check without sending anything:**
    ```bash
-   docker compose run --rm norto-connector check     # Verbindung, Pflichtfelder, Anzahl Zeilen
-   docker compose run --rm norto-connector preview --out - > vorschau.ndjson   # was gesendet würde
+   docker compose run --rm norto-connector check     # connection, required fields, row counts
+   docker compose run --rm norto-connector preview --out - > preview.ndjson   # what would be sent
    ```
-5. **Starten:**
+5. **Start:**
    ```bash
    docker compose up -d
    ```
-   Der Connector koppelt sich mit dem Code, meldet sich in Norto mit Version und Zustand und gleicht ab: Änderungen
-   alle 15 Minuten, voller Abgleich täglich um 03:00. In Norto sehen Sie den Connector unter Einstellungen →
-   Schnittstellen. Den Code danach aus der `.env` löschen.
+   The connector enrolls with the code, reports its version and state to Norto and syncs: changes every 15 minutes,
+   full sync daily at 03:00. You see the connector in Norto under Settings, Integrations. Clear the code in `.env`
+   afterwards.
 
 ## Update
 
@@ -47,8 +48,8 @@ Voraussetzung: ein Server mit Docker (Linux, amd64 oder arm64), der die Datenban
 docker compose pull && docker compose up -d
 ```
 
-`compose.yml` zeigt auf `:0`, also jede Version 0.x (vor 1.0 gibt es kein Tag `:1`). Was sich geändert hat, steht in den
-[Releases](../../releases). Signatur prüfen:
+`compose.yml` points to `:0`, i.e. every version 0.x (there is no `:1` tag before 1.0). Changes are listed in the
+[releases](../../releases). Verify the signature:
 
 ```bash
 cosign verify ghcr.io/friedrich-x/norto-connector:0 \
@@ -56,43 +57,42 @@ cosign verify ghcr.io/friedrich-x/norto-connector:0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-## Betrieb
+## Operation
 
-| Befehl (`docker compose exec norto-connector /norto-connector …`) | Was                                    |
-| ----------------------------------------------------------------- | -------------------------------------- |
-| `status`                                                          | Kopplung, letzter Lauf, letzter Fehler |
-| `once --full`                                                     | sofort voller Abgleich                 |
-| `check`                                                           | Quelle und Pflichtfelder prüfen        |
+| Command (`docker compose exec norto-connector /norto-connector ...`) | What                                     |
+| -------------------------------------------------------------------- | ---------------------------------------- |
+| `status`                                                             | enrollment, last run, last error         |
+| `once --full`                                                        | full sync now (waits for a running sync) |
+| `check`                                                              | check source and required fields         |
 
-- **Abschalten:** `docker compose down`, danach fließen keine Daten mehr. In Norto lässt sich der Connector zusätzlich
-  sperren.
-- **Neu koppeln:** neuen Code in Norto erzeugen, in die `.env` eintragen, `docker compose up -d`.
-- **Logs:** JSON auf stdout (`docker compose logs`), nie Zeilendaten, nie Zugangsdaten.
-- **Quellen:** `sqlserver` (Dynamics AX/NAV/BC, Sage, …) und `postgres` (Odoo, eigene Systeme). MySQL, Oracle, HANA
-  und CSV folgen.
+- **Switch off:** `docker compose down`, after that no data flows. The connector can also be blocked in Norto.
+- **Enroll again:** create a new code in Norto, put it in `.env`, `docker compose up -d`.
+- **Logs:** JSON on stdout (`docker compose logs`), never row data, never credentials.
+- **Sources:** `sqlserver` (Dynamics AX/NAV/BC, Sage, ...) and `postgres` (Odoo, custom systems). MySQL, Oracle, HANA
+  and CSV will follow.
 
-## Ausprobieren ohne eigenes ERP
+## Try it without your own ERP
 
-`test/compose.yml` startet ein Beispiel-ERP (Postgres), den Connector (veröffentlichtes Image) und eine
-Norto-Gegenstelle, die alles entschlüsselt anzeigt. Alle drei hängen in einem Netz ohne Internet.
+`test/compose.yml` starts a sample ERP (Postgres), the connector (published image) and a fake Norto server that shows
+everything decrypted. All three share a network without internet.
 
 ```bash
 cd test && docker compose up -d --build
-docker compose logs -f norto                      # was bei Norto ankommt, entschlüsselt
-docker compose logs erp | grep norto_read         # was der Connector in der Datenbank abfragt
-docker compose exec erp psql -U postgres erp      # Daten ändern, z. B. UPDATE lieferanten SET name = 'Neu' WHERE nr = '70012';
-docker compose exec connector /norto-connector once   # sofort abgleichen statt auf den Zeitplan zu warten
-docker compose down -v                            # alles wieder weg
+docker compose logs -f norto                      # what arrives at Norto, decrypted
+docker compose logs erp | grep norto_read         # what the connector queries in the database
+docker compose exec erp psql -U postgres erp      # change data, e.g. UPDATE lieferanten SET name = 'New' WHERE nr = '70012';
+docker compose exec connector /norto-connector once   # sync now instead of waiting for the schedule
+docker compose down -v                            # remove everything
 ```
 
-Die Tabellen enthalten auch IBAN, Umsatz und Einkaufspreise. Sie tauchen in keiner Lieferung auf, weil der Login
-`norto_read` nur die drei Views lesen darf.
+The tables also contain IBAN, revenue and purchase prices. They never show up in a batch, because the login
+`norto_read` may only read the three views.
 
-## Entwicklung
+## Development
 
 ```bash
-go test ./...                          # braucht Docker für die Datenbank-Tests (-short überspringt sie)
-go run ./cmd/norto-fake                # Norto-Gegenstelle lokal, druckt einen Kopplungscode
+go test ./...                          # needs Docker for the database tests (-short skips them)
+go run ./cmd/norto-fake                # fake Norto server locally, prints an enrollment code
 ```
 
-Release: Tag `v1.2.3` pushen, GitHub Actions testet, baut für amd64 und arm64, signiert und veröffentlicht.
+Release: push tag `v1.2.3`; GitHub Actions tests, builds for amd64 and arm64, signs and publishes.

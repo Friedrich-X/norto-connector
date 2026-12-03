@@ -1,15 +1,15 @@
-# Dynamics AX auf SQL Server. Die Views legt die IT an; der Login norto_read bekommt nur SELECT darauf:
+# Dynamics AX on SQL Server. IT creates the views; the login norto_read only gets SELECT on them:
 #   CREATE LOGIN norto_read WITH PASSWORD = '...';
 #   USE AX; CREATE USER norto_read FOR LOGIN norto_read;
-#   GRANT SELECT ON dbo.NORTO_SUPPLIERS TO norto_read;  -- und die anderen drei Views
+#   GRANT SELECT ON dbo.NORTO_SUPPLIERS TO norto_read;  -- and the other three views
 #
-# Einfachster Weg: nur die Views nennen, der Connector schickt sie unverändert und Norto filtert (Rohdaten-Modus).
-# Dann bleibt alles ab "datasets:" weg.
+# Simplest way: only list the views; the connector sends them unchanged and Norto filters (raw mode).
+# Then leave out everything from "datasets:" on.
 # tables:
 #   - dbo.NORTO_SUPPLIERS
 #   - dbo.NORTO_MATERIALS
 #
-# Oder je Datensatz eine Abfrage in der Form, die Norto erwartet:
+# Or one query per dataset in the shape Norto expects:
 datasets:
   suppliers:
     query: SELECT * FROM dbo.NORTO_SUPPLIERS
@@ -19,18 +19,18 @@ datasets:
     query: SELECT * FROM dbo.NORTO_MATERIALS
   sources:
     query: SELECT * FROM dbo.NORTO_SOURCES
-# Wenn die Views die AX-Spaltennamen behalten: Norto-Feld: Spalte der View
+# If the views keep the AX column names: Norto field: view column
 mapping:
   suppliers:
-    company: DATAAREAID             # Gesellschaft; nötig, wenn Nummern je Gesellschaft gelten
+    company: DATAAREAID             # legal entity; needed when numbers are per company
     erp_number: ACCOUNTNUM
     name: NAME
-    country_code: COUNTRYREGIONID   # ISO-3 wie DEU wird zu DE
+    country_code: COUNTRYREGIONID   # ISO-3 like DEU becomes DE
     vat_id: VATNUM
-    blocked: BLOCKED                # 0/1 bzw. Nein/Ja
+    blocked: BLOCKED                # 0/1 or No/Yes
   materials:
     article_number: ITEMID
     name: ITEMNAME
-    material_group_code: ITEMGROUPID   # Norto legt je Artikelgruppe eine Materialgruppe an
+    material_group_code: ITEMGROUPID   # Norto creates one material group per item group
     material_group: ITEMGROUPNAME
     unit: UNITID

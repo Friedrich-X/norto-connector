@@ -1,4 +1,4 @@
-// norto-fake ist die Norto-Gegenstelle zum lokalen Ausprobieren (nicht für Produktion).
+// norto-fake is a Norto server for local testing (not for production).
 //
 //	go run ./cmd/norto-fake --addr :8080
 //	NORTO_URL=http://localhost:8080 NORTO_ENROLL_CODE=<code> norto-connector once
@@ -16,9 +16,9 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:8080", "Adresse")
-	code := flag.String("code", "", "fester Kopplungscode, z. B. für eine Testumgebung (sonst zufällig)")
-	show := flag.Bool("show", false, "jede Anfrage und jede Lieferung entschlüsselt anzeigen")
+	addr := flag.String("addr", "127.0.0.1:8080", "listen address")
+	code := flag.String("code", "", "fixed enrollment code, e.g. for a test setup (random otherwise)")
+	show := flag.Bool("show", false, "print every request and every decrypted batch")
 	flag.Parse()
 	s := fake.New()
 	if *show {
@@ -28,6 +28,6 @@ func main() {
 	if *code != "" {
 		c = s.AddCode(*code)
 	}
-	fmt.Printf("norto-fake auf http://%s\nKopplungscode: %s (neuer: curl -X POST http://%s/fake/code)\nStand: curl http://%s/fake/state\n", *addr, c, *addr, *addr)
+	fmt.Printf("norto-fake on http://%s\nenrollment code: %s (new one: curl -X POST http://%s/fake/code)\nstate: curl http://%s/fake/state\n", *addr, c, *addr, *addr)
 	log.Fatal(http.ListenAndServe(*addr, s))
 }

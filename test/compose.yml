@@ -1,15 +1,15 @@
-# Testumgebung: Beispiel-ERP (Postgres), Connector (veröffentlichtes Image) und Norto-Gegenstelle.
-# Alle drei hängen in einem abgeschotteten Netz ohne Internet: der Connector erreicht nur ERP und Gegenstelle.
+# Test setup: sample ERP (Postgres), connector (published image) and a fake Norto server.
+# All three share an isolated network without internet: the connector only reaches the ERP and the fake.
 #
 #   docker compose -f test/compose.yml up -d --build
-#   docker compose -f test/compose.yml logs -f norto              # was ankommt, entschlüsselt
-#   docker compose -f test/compose.yml logs erp | grep norto_read # was der Connector abfragt
-#   docker compose -f test/compose.yml down -v                    # alles weg
+#   docker compose -f test/compose.yml logs -f norto              # what arrives, decrypted
+#   docker compose -f test/compose.yml logs erp | grep norto_read # what the connector queries
+#   docker compose -f test/compose.yml down -v                    # remove everything
 name: norto-test
 
 services:
   erp:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     environment: { POSTGRES_PASSWORD: admin, POSTGRES_DB: erp }
     command: [postgres, -c, log_statement=all, -c, "log_line_prefix=[%u] "]
     volumes: [./init.sql:/docker-entrypoint-initdb.d/init.sql:ro]
@@ -35,7 +35,7 @@ services:
       SOURCE_HOST: erp
       SOURCE_DATABASE: erp
       SOURCE_USER: norto_read
-      SOURCE_PASSWORD: nur-lesen
+      SOURCE_PASSWORD: read-only
       SOURCE_TLS: "off"
       SCHEDULE_CHANGES: 1m
       TZ: Europe/Berlin
@@ -49,7 +49,7 @@ services:
 
 networks:
   kunde:
-    internal: true # kein Weg nach draußen
+    internal: true # no way out
 
 volumes:
   daten:

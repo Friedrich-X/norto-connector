@@ -9,8 +9,8 @@ import (
 	"github.com/Friedrich-X/norto-connector/internal/config"
 )
 
-// sqlserverDSN baut die Adresse für go-mssqldb. SOURCE_HOST darf eine benannte Instanz enthalten (ax-sql\AX);
-// dann ohne SOURCE_PORT über den SQL Browser.
+// sqlserverDSN builds the address for go-mssqldb. SOURCE_HOST may name an instance (ax-sql\AX);
+// then leave SOURCE_PORT empty and the SQL Browser is used.
 func sqlserverDSN(e config.Env) string {
 	host, instance, _ := strings.Cut(e.Host, `\`)
 	if e.Port != "" {
@@ -21,7 +21,7 @@ func sqlserverDSN(e config.Env) string {
 	q := url.Values{
 		"database": {e.Database},
 		"app name": {"norto-connector"},
-		// Nur lesen, auch wenn die Datenbank in einer Availability Group liegt (dann geht es an ein lesbares Replikat).
+		// Read only; in an availability group this goes to a readable replica.
 		"ApplicationIntent": {"ReadOnly"},
 	}
 	switch e.TLS {

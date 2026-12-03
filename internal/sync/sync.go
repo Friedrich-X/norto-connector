@@ -1,4 +1,4 @@
-// Package sync normalisiert Zeilen, vergleicht sie mit dem lokalen Stand und schickt die Änderungen blockweise.
+// Package sync normalizes rows, compares them with the local state and sends the changes in batches.
 package sync
 
 import (
@@ -19,7 +19,7 @@ import (
 	"github.com/Friedrich-X/norto-connector/internal/state"
 )
 
-// Sender ist Norto (transport.Client) oder die Vorschau.
+// Sender is Norto (transport.Client) or the preview.
 type Sender interface {
 	Send(ctx context.Context, dataset string, body []byte) error
 	Complete(ctx context.Context, syncID, dataset string, total int) error
@@ -30,7 +30,7 @@ type Counts struct {
 	Upserts  int            `json:"upserts"`
 	Deletes  int            `json:"deletes"`
 	Invalid  int            `json:"invalid"`
-	Problems map[string]int `json:"problems,omitempty"` // Meldung -> Anzahl, ohne Werte aus den Zeilen
+	Problems map[string]int `json:"problems,omitempty"` // message -> count, never with row values
 }
 
 type Engine struct {
@@ -38,12 +38,12 @@ type Engine struct {
 	Src       source.Source
 	St        *state.Store
 	Out       Sender
-	Preview   bool // Stand nicht fortschreiben
-	BlockSize int  // höchstens so viele Zeilen je Lieferung, Standard 5000
+	Preview   bool // do not advance the state
+	BlockSize int  // at most this many rows per batch, default 5000
 	Log       *slog.Logger
 }
 
-// Run gleicht alle Datensätze ab. full schickt alle Zeilen und schließt mit complete ab.
+// Run syncs all datasets. full sends every row and finishes with complete.
 func (e *Engine) Run(ctx context.Context, full bool) (map[string]Counts, error) {
 	out := map[string]Counts{}
 	for _, ds := range e.Datasets {
@@ -79,7 +79,7 @@ func (e *Engine) dataset(ctx context.Context, ds config.Dataset, full bool) (Cou
 		if err := e.Out.Send(ctx, ds.Name, body); err != nil {
 			return err
 		}
-		if !e.Preview { // erst nach der Quittung fortschreiben, sonst geht beim nächsten Lauf nichts verloren
+		if !e.Preview { // advance only after Norto acknowledged, so nothing is lost on the next run
 			if err := e.St.Apply(ds.Name, changes); err != nil {
 				return err
 			}
@@ -112,7 +112,7 @@ func (e *Engine) dataset(ctx context.Context, ds config.Dataset, full bool) (Cou
 		}
 		var old string
 		var known bool
-		if key != nil { // auch ungültige Zeilen mit gültigem Schlüssel gelten als gesehen, damit sie nicht gelöscht werden
+		if key != nil { // invalid rows with a valid key count as seen, so they are not deleted
 			kj, _ := json.Marshal(key)
 			if old, known, err = e.St.See(ds.Name, string(kj)); err != nil {
 				return c, err
@@ -136,8 +136,8 @@ func (e *Engine) dataset(ctx context.Context, ds config.Dataset, full bool) (Cou
 		}
 	}
 	if c.Rows == 0 && e.St.Count(ds.Name) > 0 {
-		// Eine leere View ist fast immer ein Fehler in der Quelle, kein ERP ohne Lieferanten.
-		e.Log.Warn("Quelle liefert keine Zeilen, der lokale Stand schon; nichts wird gelöscht", "dataset", ds.Name)
+		// An empty view is almost always a source error; no ERP has zero suppliers.
+		e.Log.Warn("source returned no rows but the local state has some; nothing is deleted", "dataset", ds.Name)
 		return c, nil
 	}
 	gone, err := e.St.Unseen(ds.Name)
@@ -155,8 +155,8 @@ func (e *Engine) dataset(ctx context.Context, ds config.Dataset, full bool) (Cou
 	}
 	if full {
 		if c.Invalid > 0 {
-			// Sonst setzt Norto Zeilen inaktiv, die nur wegen eines Fehlers in der Quelle fehlen.
-			e.Log.Warn("voller Abgleich ohne Abschluss, weil Zeilen ungültig sind; Norto setzt nichts inaktiv", "dataset", ds.Name, "invalid", c.Invalid)
+			// Otherwise Norto would deactivate rows that are only missing because of a source error.
+			e.Log.Warn("full sync not completed because rows are invalid; Norto deactivates nothing", "dataset", ds.Name, "invalid", c.Invalid)
 		} else if c.Upserts > 0 {
 			if err := e.Out.Complete(ctx, syncID, ds.Name, c.Upserts); err != nil {
 				return c, err
@@ -166,7 +166,7 @@ func (e *Engine) dataset(ctx context.Context, ds config.Dataset, full bool) (Cou
 	return c, nil
 }
 
-// Preview schreibt, was gesendet würde, nach Dir/<datensatz>.ndjson (Dir "-": stdout) und sendet nichts.
+// Preview writes what would be sent to Dir/<dataset>.ndjson (Dir "-": stdout) and sends nothing.
 type Preview struct {
 	Dir   string
 	files map[string]*os.File
@@ -203,7 +203,7 @@ func (p *Preview) Close() {
 	}
 }
 
-// Discard verwirft alles (für check).
+// Discard drops everything (for check).
 type Discard struct{}
 
 func (Discard) Send(context.Context, string, []byte) error          { return nil }

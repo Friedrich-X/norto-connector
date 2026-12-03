@@ -1,4 +1,4 @@
-// Package source liest Zeilen aus dem System des Kunden. Neue Quellen kommen als eigene Datei hinter Source.
+// Package source reads rows from the customer's system. New sources go in their own file behind Source.
 package source
 
 import (
@@ -11,7 +11,7 @@ import (
 	"github.com/Friedrich-X/norto-connector/internal/config"
 )
 
-// Row ist eine Zeile der Quelle, Spaltennamen klein geschrieben.
+// Row is one source row, column names in lower case.
 type Row map[string]any
 
 type Source interface {
@@ -19,7 +19,7 @@ type Source interface {
 	Close() error
 }
 
-// Open verbindet zur Quelle aus der .env.
+// Open connects to the source from .env.
 func Open(e config.Env) (Source, error) {
 	var driver, dsn string
 	switch e.Driver {
@@ -28,14 +28,14 @@ func Open(e config.Env) (Source, error) {
 	case "postgres":
 		driver, dsn = "pgx", postgresDSN(e)
 	default:
-		return nil, fmt.Errorf("Quelle %q gibt es noch nicht", e.Driver)
+		return nil, fmt.Errorf("source %q is not supported yet", e.Driver)
 	}
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	// Postgres kann lesende Transaktionen erzwingen, go-mssqldb nicht; dort zählt allein der Login.
+	// Postgres can enforce read-only transactions, go-mssqldb cannot; there only the login protects.
 	return &sqlSource{db: db, readOnly: e.Driver == "postgres"}, nil
 }
 
@@ -46,10 +46,10 @@ type sqlSource struct {
 
 func (s *sqlSource) Close() error { return s.db.Close() }
 
-// Rows lässt die Zeilen strömen, es liegt immer nur eine im Speicher.
+// Rows streams the rows; only one is in memory at a time.
 func (s *sqlSource) Rows(ctx context.Context, ds config.Dataset) iter.Seq2[Row, error] {
 	return func(yield func(Row, error) bool) {
-		if err := config.ValidateQuery(ds.Query); err != nil { // nochmal, falls jemand Open ohne Load nutzt
+		if err := config.ValidateQuery(ds.Query); err != nil { // again, in case Open is used without Load
 			yield(nil, err)
 			return
 		}
@@ -88,7 +88,7 @@ func (s *sqlSource) Rows(ctx context.Context, ds config.Dataset) iter.Seq2[Row, 
 			}
 			r := make(Row, len(cols))
 			for i, c := range cols {
-				r[strings.ToLower(c)] = vals[i] // Scan in *any kopiert []byte
+				r[strings.ToLower(c)] = vals[i] // Scan into *any copies []byte
 			}
 			if !yield(r, nil) {
 				return

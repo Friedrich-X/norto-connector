@@ -1,5 +1,5 @@
-// Package fake ist eine Norto-Gegenstelle für Tests: koppelt, prüft Signatur, Zeit, Nonce und Nummer,
-// entschlüsselt, prüft den Inhalt gegen den Vertrag und spielt ihn in einen Speicher ein, wie der echte Server.
+// Package fake is a Norto server for tests: enrolls, checks signature, time, nonce and sequence,
+// decrypts, checks the content against the contract and stores it in memory, like the real server.
 package fake
 
 import (
@@ -38,16 +38,17 @@ type Server struct {
 	Now               func() time.Time
 	MinVersion        string
 	FullSyncRequested bool
-	FailAfter         int       // > 0: nach so vielen angenommenen Lieferungen antwortet /batches mit 503
-	Log               io.Writer // nicht nil: jede Anfrage und jede Lieferung entschlüsselt mitschreiben
+	FailAfter         int                // > 0: after this many accepted batches /batches answers 503
+	Log               io.Writer          // not nil: log every request and every decrypted batch
+	Signer            ed25519.PrivateKey // Norto's long-term key that signs every HPKE key
 
 	Accepted   int
-	Completed  []string // Datensätze mit abgeschlossenem vollem Abgleich
+	Completed  []string // datasets with a completed full sync
 	Heartbeats []map[string]any
-	Data       map[string]map[string]*Record // Datensatz -> Schlüssel (JSON) -> Zeile
+	Data       map[string]map[string]*Record // dataset -> key (JSON) -> row
 
 	codes map[string]time.Time
-	keys  []nortoKey // keys[0] ist der aktuelle
+	keys  []nortoKey // keys[0] is the current one
 	conns map[string]*conn
 	syncs map[string]*fullSync
 }
@@ -75,6 +76,7 @@ type fullSync struct {
 func New() *Server {
 	s := &Server{Now: time.Now, Data: map[string]map[string]*Record{}, codes: map[string]time.Time{},
 		conns: map[string]*conn{}, syncs: map[string]*fullSync{}, mux: http.NewServeMux()}
+	_, s.Signer, _ = ed25519.GenerateKey(nil)
 	s.RotateKey()
 	s.mux.HandleFunc("POST /v1/enroll", s.enroll)
 	s.mux.HandleFunc("POST /v1/heartbeat", s.signed(s.heartbeat))
@@ -92,7 +94,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := &statusRecorder{ResponseWriter: w, status: 200}
 	s.mux.ServeHTTP(rec, r)
-	s.logf("%s  %s %s  %d Byte  -> %d %s", s.Now().Format("15:04:05"), r.Method, r.URL.Path, r.ContentLength, rec.status, http.StatusText(rec.status))
+	s.logf("%s  %s %s  %d bytes  -> %d %s", s.Now().Format("15:04:05"), r.Method, r.URL.Path, r.ContentLength, rec.status, http.StatusText(rec.status))
 }
 
 type statusRecorder struct {
@@ -108,7 +110,7 @@ func (s *Server) logf(format string, a ...any) {
 	}
 }
 
-// Code erzeugt einen Kopplungscode, 15 Minuten gültig, einmal nutzbar.
+// Code creates an enrollment code, valid for 15 minutes, usable once.
 func (s *Server) Code() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -117,7 +119,7 @@ func (s *Server) Code() string {
 	return c
 }
 
-// AddCode legt einen festen Kopplungscode an (für Testumgebungen), gültig 24 Stunden.
+// AddCode adds a fixed enrollment code (for test setups), valid for 24 hours.
 func (s *Server) AddCode(c string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -125,7 +127,7 @@ func (s *Server) AddCode(c string) string {
 	return c
 }
 
-// RotateKey erzeugt einen neuen Norto-Schlüssel; der alte gilt noch 7 Tage.
+// RotateKey creates a new Norto key; the old one stays valid for 7 days.
 func (s *Server) RotateKey() {
 	priv, err := transport.KEM.GenerateKey()
 	if err != nil {
@@ -141,7 +143,7 @@ func (s *Server) KeyID() string { s.mu.Lock(); defer s.mu.Unlock(); return s.key
 
 func (s *Server) Block(id string) { s.mu.Lock(); defer s.mu.Unlock(); s.conns[id].blocked = true }
 
-// Get liefert eine Zeile, Schlüssel wie {"erp_number":"70012"}.
+// Get returns a row, key like {"erp_number":"70012"}.
 func (s *Server) Get(dataset, key string) *Record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -172,11 +174,20 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	id := "con_" + randHex(8)
 	s.conns[id] = &conn{pub: pub, nonces: map[string]time.Time{}, batches: map[string]bool{}}
-	k := s.keys[0]
-	writeJSON(w, 201, map[string]string{"connector_id": id, "norto_key": b64(k.priv.PublicKey().Bytes()), "key_id": k.id})
+	reply := s.signedKey()
+	reply["connector_id"] = id
+	writeJSON(w, 201, reply)
 }
 
-// signed prüft Absender, Zeit, Nonce, Signatur, Sperre und Version, bevor der Handler läuft (unter Sperre).
+// signedKey is the current HPKE key with Norto's signature, as in enroll and heartbeat replies.
+func (s *Server) signedKey() map[string]any {
+	k := s.keys[0]
+	pub := b64(k.priv.PublicKey().Bytes())
+	return map[string]any{"key_id": k.id, "norto_key": pub, "signing_key": b64(s.Signer.Public().(ed25519.PublicKey)),
+		"key_sig": b64(ed25519.Sign(s.Signer, transport.KeyMessage(k.id, pub)))}
+}
+
+// signed checks sender, time, nonce, signature, block and version before the handler runs (under lock).
 func (s *Server) signed(h func(http.ResponseWriter, *http.Request, string, *conn, []byte)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
@@ -231,9 +242,10 @@ func (s *Server) heartbeat(w http.ResponseWriter, _ *http.Request, _ string, _ *
 	var hb map[string]any
 	json.Unmarshal(body, &hb)
 	s.Heartbeats = append(s.Heartbeats, hb)
-	s.logf("          Herzschlag: %s", body)
-	k := s.keys[0]
-	writeJSON(w, 200, map[string]any{"key_id": k.id, "norto_key": b64(k.priv.PublicKey().Bytes()), "min_version": s.MinVersion, "full_sync_requested": s.FullSyncRequested})
+	s.logf("          heartbeat: %s", body)
+	reply := s.signedKey()
+	reply["min_version"], reply["full_sync_requested"] = s.MinVersion, s.FullSyncRequested
+	writeJSON(w, 200, reply)
 	s.FullSyncRequested = false
 }
 
@@ -284,11 +296,11 @@ func (s *Server) batches(w http.ResponseWriter, r *http.Request, id string, c *c
 	}
 	c.lastSeq, c.batches[batchID] = seq, true
 	s.Accepted++
-	s.logf("          Lieferung Nr. %d: %d Byte verschlüsselt, %d Byte gepackt, entschlüsselt:\n%s", seq, len(body), len(packed), indent(plain))
+	s.logf("          batch %d: %d bytes encrypted, %d bytes compressed, decrypted:\n%s", seq, len(body), len(packed), indent(plain))
 	writeJSON(w, 202, map[string]string{"key_id": s.keys[0].id})
 }
 
-// apply prüft die ganze Lieferung gegen den Vertrag und spielt sie erst dann ein.
+// apply checks the whole batch against the contract before storing anything.
 func (s *Server) apply(plain []byte) error {
 	sc := bufio.NewScanner(bytes.NewReader(plain))
 	sc.Buffer(nil, 1<<20)
@@ -300,12 +312,12 @@ func (s *Server) apply(plain []byte) error {
 		Part    int    `json:"part"`
 	}
 	if !sc.Scan() || json.Unmarshal(sc.Bytes(), &hdr) != nil {
-		return fmt.Errorf("Kopfzeile fehlt")
+		return fmt.Errorf("header missing")
 	}
 	spec, ok := config.Contract[hdr.Dataset]
 	raw := strings.HasPrefix(hdr.Dataset, "raw:")
 	if hdr.Schema != 1 || !(ok || raw) || (hdr.Mode != "delta" && hdr.Mode != "full") || hdr.SyncID == "" || hdr.Part < 1 {
-		return fmt.Errorf("Kopfzeile ungültig")
+		return fmt.Errorf("header invalid")
 	}
 	type op struct {
 		Op   string         `json:"op"`
@@ -316,19 +328,19 @@ func (s *Server) apply(plain []byte) error {
 	for sc.Scan() {
 		var o op
 		if err := json.Unmarshal(sc.Bytes(), &o); err != nil {
-			return fmt.Errorf("Zeile %d: %w", len(ops)+2, err)
+			return fmt.Errorf("line %d: %w", len(ops)+2, err)
 		}
 		check := checkOp
 		if raw {
 			check = checkRaw
 		}
 		if err := check(spec, o.Op, o.Key, o.Data); err != nil {
-			return fmt.Errorf("Zeile %d: %w", len(ops)+2, err)
+			return fmt.Errorf("line %d: %w", len(ops)+2, err)
 		}
 		ops = append(ops, o)
 	}
 	if len(ops) == 0 || len(ops) > 5000 {
-		return fmt.Errorf("%d Zeilen, erlaubt 1-5000", len(ops))
+		return fmt.Errorf("%d lines, allowed 1-5000", len(ops))
 	}
 	if hdr.Mode == "full" && s.syncs[hdr.SyncID] == nil {
 		s.syncs[hdr.SyncID] = &fullSync{dataset: hdr.Dataset, keys: map[string]bool{}}
@@ -342,7 +354,7 @@ func (s *Server) apply(plain []byte) error {
 		rec := s.Data[hdr.Dataset][k]
 		if o.Op == "delete" {
 			if rec != nil {
-				rec.Active = false // was im ERP verschwindet, wird inaktiv statt gelöscht
+				rec.Active = false // what disappears from the ERP becomes inactive, not deleted
 			}
 			continue
 		}
@@ -361,22 +373,22 @@ func (s *Server) apply(plain []byte) error {
 	return nil
 }
 
-// checkRaw: Rohzeilen haben nur ihren Prüfwert als Schlüssel und beliebige Spalten.
+// checkRaw: raw rows have only their hash as key and any columns.
 func checkRaw(_ config.Spec, op string, key, data map[string]any) error {
 	if v, _ := key["_row"].(string); len(v) != 64 || len(key) != 1 {
-		return fmt.Errorf("Schlüssel _row fehlt")
+		return fmt.Errorf("key _row missing")
 	}
 	switch op {
 	case "delete":
 		if data != nil {
-			return fmt.Errorf("delete mit data")
+			return fmt.Errorf("delete with data")
 		}
 	case "upsert":
 		if len(data) == 0 {
-			return fmt.Errorf("data fehlt")
+			return fmt.Errorf("data missing")
 		}
 	default:
-		return fmt.Errorf("op %q unbekannt", op)
+		return fmt.Errorf("unknown op %q", op)
 	}
 	return nil
 }
@@ -384,32 +396,32 @@ func checkRaw(_ config.Spec, op string, key, data map[string]any) error {
 func checkOp(spec config.Spec, op string, key, data map[string]any) error {
 	for _, f := range spec.Key {
 		if v, _ := key[f].(string); v == "" {
-			return fmt.Errorf("Schlüssel %s fehlt", f)
+			return fmt.Errorf("key %s missing", f)
 		}
 	}
 	for f := range key {
 		if !spec.IsKey(f) {
-			return fmt.Errorf("%s gehört nicht zum Schlüssel", f)
+			return fmt.Errorf("%s is not part of the key", f)
 		}
 	}
 	switch op {
 	case "delete":
 		if data != nil {
-			return fmt.Errorf("delete mit data")
+			return fmt.Errorf("delete with data")
 		}
 	case "upsert":
 		for _, f := range spec.Required {
 			if data[f] == nil {
-				return fmt.Errorf("Pflichtfeld %s fehlt", f)
+				return fmt.Errorf("required field %s missing", f)
 			}
 		}
 		for f := range data {
 			if spec.IsKey(f) || !slices.Contains(spec.Fields(), f) {
-				return fmt.Errorf("Feld %s nicht im Vertrag", f)
+				return fmt.Errorf("field %s not in contract", f)
 			}
 		}
 	default:
-		return fmt.Errorf("op %q unbekannt", op)
+		return fmt.Errorf("unknown op %q", op)
 	}
 	return nil
 }
@@ -422,7 +434,7 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request, _ string, _ *c
 	json.Unmarshal(body, &req)
 	fs := s.syncs[r.PathValue("id")]
 	if fs == nil || fs.dataset != req.Dataset || fs.lines != req.Total {
-		http.Error(w, "sync unvollständig", 422) // fehlen Teile, wird nichts inaktiv gesetzt
+		http.Error(w, "sync incomplete", 422) // parts missing: nothing is deactivated
 		return
 	}
 	for k, rec := range s.Data[req.Dataset] {
@@ -432,7 +444,7 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request, _ string, _ *c
 	}
 	delete(s.syncs, r.PathValue("id"))
 	s.Completed = append(s.Completed, req.Dataset)
-	s.logf("          voller Abgleich %s abgeschlossen, %d Zeilen; was fehlte, ist jetzt inaktiv", req.Dataset, req.Total)
+	s.logf("          full sync %s completed, %d rows; whatever was missing is now inactive", req.Dataset, req.Total)
 	writeJSON(w, 200, map[string]string{"key_id": s.keys[0].id})
 }
 
@@ -442,7 +454,7 @@ func (s *Server) dump(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]any{"data": s.Data, "accepted": s.Accepted, "completed": s.Completed, "connectors": len(s.conns)})
 }
 
-// older vergleicht Versionen wie 1.2.3; alles, was keine Zahl ist (dev), gilt als 0.
+// older compares versions like 1.2.3; anything that is not a number (dev) counts as 0.
 func older(v, min string) bool {
 	a, b := strings.Split(strings.TrimPrefix(v, "v"), "."), strings.Split(strings.TrimPrefix(min, "v"), ".")
 	for i := range max(len(a), len(b)) {

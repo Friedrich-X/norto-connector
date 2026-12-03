@@ -1,4 +1,4 @@
-// Package config liest .env (woher, wohin, wann) und connector.yml (was) und prüft beides vor dem ersten Lauf.
+// Package config reads .env (from where, to where, when) and connector.yml (what) and checks both before the first run.
 package config
 
 import (
@@ -15,20 +15,20 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Spec beschreibt einen Datensatz des Vertrags mit Norto (siehe docs/connector.md in norto-app).
+// Spec describes one dataset of the contract with Norto.
 type Spec struct {
-	Key         []string // Pflicht-Schlüssel
-	OptionalKey []string // Schlüsselteil, der leer sein darf
+	Key         []string
+	OptionalKey []string // key part that may be empty
 	Required    []string
 	Optional    []string
 }
 
-// Fields liefert alle Felder in fester Reihenfolge.
+// Fields returns all fields in a fixed order.
 func (s Spec) Fields() []string {
 	return append(append(append(append([]string{}, s.Key...), s.OptionalKey...), s.Required...), s.Optional...)
 }
 
-// IsKey sagt, ob f Teil des Schlüssels ist.
+// IsKey reports whether f is part of the key.
 func (s Spec) IsKey(f string) bool {
 	for _, k := range append(append([]string{}, s.Key...), s.OptionalKey...) {
 		if k == f {
@@ -38,22 +38,22 @@ func (s Spec) IsKey(f string) bool {
 	return false
 }
 
-// Order ist die Reihenfolge beim Senden: erst Lieferanten, dann was darauf verweist.
+// Order is the send order: suppliers first, then what refers to them.
 var Order = []string{"suppliers", "sites", "contacts", "materials", "sources", "purchase_volumes"}
 
-// Contract: company ist die Gesellschaft (Mandant im ERP, z. B. DATAAREAID in AX). Nötig, wenn dieselbe
-// Kreditorennummer in mehreren Gesellschaften vorkommt; ohne Gesellschaften weglassen.
+// Contract: company is the legal entity in the ERP (e.g. DATAAREAID in AX). Needed when the same vendor
+// number exists in several companies; leave it out otherwise.
 var Contract = map[string]Spec{
 	"suppliers": {Key: []string{"erp_number"}, OptionalKey: []string{"company"}, Required: []string{"name", "country_code"},
 		Optional: []string{"vat_id", "street", "postal_code", "city", "purchaser_email", "blocked", "email", "phone", "language",
 			"payment_terms", "delivery_terms", "delivery_mode", "iban", "bic"}},
-	// Ansprechpartner als Personen; contact_id ist ihre ID im ERP. role: quality bekommt die Anfragen, ohne Angabe sales.
+	// Contact persons; contact_id is their ID in the ERP. role quality receives requests, default is sales.
 	"contacts": {Key: []string{"erp_number", "contact_id"}, OptionalKey: []string{"company"}, Required: []string{"name"},
 		Optional: []string{"email", "phone", "role"}},
 	"sites": {Key: []string{"erp_number", "site_code"}, OptionalKey: []string{"company"}, Required: []string{"name", "country_code"},
 		Optional: []string{"street", "postal_code", "city"}},
 	"materials": {Key: []string{"article_number"}, Required: []string{"name"},
-		// material_group_code: Schlüssel der Artikelgruppe im ERP; Norto macht daraus die Materialgruppe (Name aus material_group)
+		// material_group_code: item group key in the ERP; Norto turns it into a material group named material_group
 		Optional: []string{"material_group", "material_group_code", "unit", "active"}},
 	"sources": {Key: []string{"article_number", "erp_number"}, OptionalKey: []string{"site_code", "company"},
 		Optional: []string{"role", "supplier_article_number", "active"}},
@@ -61,7 +61,7 @@ var Contract = map[string]Spec{
 		Required: []string{"net_amount"}, Optional: []string{"quantity"}},
 }
 
-// Drivers sind die Quellen, die dieses Programm schon kann.
+// Drivers are the sources this program supports.
 var Drivers = []string{"sqlserver", "postgres"}
 
 type Env struct {
@@ -71,7 +71,7 @@ type Env struct {
 	Driver, Host, Port, Database, User, Password, TLS string
 
 	ScheduleChanges time.Duration
-	ScheduleFull    string // HH:MM Ortszeit
+	ScheduleFull    string // HH:MM local time
 
 	Preview  bool
 	LogLevel string
@@ -82,8 +82,8 @@ type Dataset struct {
 	Name          string            `yaml:"-"`
 	Query         string            `yaml:"query"`
 	ChangedColumn string            `yaml:"changed_column"`
-	Mapping       map[string]string `yaml:"-"` // Norto-Feld -> Spalte der Quelle
-	Raw           bool              `yaml:"-"` // aus tables: alle Spalten unverändert, Norto filtert je Firma
+	Mapping       map[string]string `yaml:"-"` // Norto field -> source column
+	Raw           bool              `yaml:"-"` // from tables: all columns unchanged, Norto filters per customer
 }
 
 type Config struct {
@@ -91,7 +91,7 @@ type Config struct {
 	Datasets []Dataset // in Order
 }
 
-// Load liest beide Dateien. Eine fehlende .env ist in Ordnung (Werte kommen dann aus der Umgebung, z. B. compose).
+// Load reads both files. A missing .env is fine (values then come from the environment, e.g. compose).
 func Load(envFile, ymlFile string) (*Config, error) {
 	if err := LoadDotenv(envFile); err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func Load(envFile, ymlFile string) (*Config, error) {
 	return &Config{Env: env, Datasets: ds}, nil
 }
 
-// LoadEnv liest die Umgebung und prüft sie.
+// LoadEnv reads and checks the environment.
 func LoadEnv() (Env, error) {
 	e := Env{
 		NortoURL:     get("NORTO_URL", "https://connect.norto.ai"),
@@ -126,38 +126,38 @@ func LoadEnv() (Env, error) {
 	}
 	var errs []error
 	if !slices.Contains(Drivers, e.Driver) {
-		errs = append(errs, fmt.Errorf("SOURCE_DRIVER %q: möglich sind %s", e.Driver, strings.Join(Drivers, ", ")))
+		errs = append(errs, fmt.Errorf("SOURCE_DRIVER %q: allowed are %s", e.Driver, strings.Join(Drivers, ", ")))
 	}
 	if e.Host == "" || e.Database == "" || e.User == "" {
-		errs = append(errs, errors.New("SOURCE_HOST, SOURCE_DATABASE und SOURCE_USER sind Pflicht"))
+		errs = append(errs, errors.New("SOURCE_HOST, SOURCE_DATABASE and SOURCE_USER are required"))
 	}
 	if !slices.Contains([]string{"require", "verify", "off"}, e.TLS) {
-		errs = append(errs, fmt.Errorf("SOURCE_TLS %q: möglich sind require, verify, off", e.TLS))
+		errs = append(errs, fmt.Errorf("SOURCE_TLS %q: allowed are require, verify, off", e.TLS))
 	}
 	if err := checkNortoURL(e.NortoURL); err != nil {
 		errs = append(errs, err)
 	}
 	d, err := time.ParseDuration(get("SCHEDULE_CHANGES", "15m"))
 	if err != nil || d < time.Minute {
-		errs = append(errs, errors.New("SCHEDULE_CHANGES muss eine Dauer ab 1m sein, z. B. 15m"))
+		errs = append(errs, errors.New("SCHEDULE_CHANGES must be a duration of at least 1m, e.g. 15m"))
 	}
 	e.ScheduleChanges = d
 	if _, err := time.Parse("15:04", e.ScheduleFull); err != nil {
-		errs = append(errs, errors.New("SCHEDULE_FULL muss HH:MM sein, z. B. 03:00"))
+		errs = append(errs, errors.New("SCHEDULE_FULL must be HH:MM, e.g. 03:00"))
 	}
 	return e, errors.Join(errs...)
 }
 
-// checkNortoURL erlaubt http nur für lokale Tests, sonst https.
+// checkNortoURL allows http only for local tests, https otherwise.
 func checkNortoURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("NORTO_URL %q ist keine gültige Adresse", raw)
+		return fmt.Errorf("NORTO_URL %q is not a valid address", raw)
 	}
 	h := u.Hostname()
 	local := h == "localhost" || h == "127.0.0.1" || h == "::1" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".test")
 	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
-		return errors.New("NORTO_URL muss https sein (http nur für localhost, .local, .test)")
+		return errors.New("NORTO_URL must be https (http only for localhost, .local, .test)")
 	}
 	return nil
 }
@@ -180,18 +180,18 @@ func loadDatasets(path string) ([]Dataset, error) {
 	var errs []error
 	for name := range raw.Datasets {
 		if _, ok := Contract[name]; !ok {
-			errs = append(errs, fmt.Errorf("connector.yml: unbekannter Datensatz %q (möglich: %s)", name, strings.Join(Order, ", ")))
+			errs = append(errs, fmt.Errorf("connector.yml: unknown dataset %q (allowed: %s)", name, strings.Join(Order, ", ")))
 		}
 	}
 	for name, m := range raw.Mapping {
 		spec, ok := Contract[name]
 		if !ok {
-			errs = append(errs, fmt.Errorf("connector.yml: mapping für unbekannten Datensatz %q", name))
+			errs = append(errs, fmt.Errorf("connector.yml: mapping for unknown dataset %q", name))
 			continue
 		}
 		for f := range m {
 			if !slices.Contains(spec.Fields(), f) {
-				errs = append(errs, fmt.Errorf("connector.yml: mapping.%s.%s ist kein Norto-Feld (möglich: %s)", name, f, strings.Join(spec.Fields(), ", ")))
+				errs = append(errs, fmt.Errorf("connector.yml: mapping.%s.%s is not a Norto field (allowed: %s)", name, f, strings.Join(spec.Fields(), ", ")))
 			}
 		}
 	}
@@ -207,59 +207,59 @@ func loadDatasets(path string) ([]Dataset, error) {
 		}
 		out = append(out, d)
 	}
-	// Rohdaten: nur der Name der View, der Connector liest SELECT * und schickt jede Zeile unverändert.
-	// Der Name ist ein reiner Bezeichner (geprüft), deshalb darf er in die Abfrage.
+	// Raw mode: only the view name; the connector reads SELECT * and sends every row unchanged.
+	// The name is a plain identifier (checked), so it may go into the query.
 	seen := map[string]bool{}
 	for _, t := range raw.Tables {
 		if !tableName.MatchString(t) {
-			errs = append(errs, fmt.Errorf("connector.yml: tables: %q ist kein Name einer View oder Tabelle (z. B. dbo.NORTO_Lieferanten)", t))
+			errs = append(errs, fmt.Errorf("connector.yml: tables: %q is not a view or table name (e.g. dbo.NORTO_SUPPLIERS)", t))
 			continue
 		}
 		name := "raw:" + t[strings.LastIndexByte(t, '.')+1:]
 		if seen[name] {
-			errs = append(errs, fmt.Errorf("connector.yml: tables: %q steht doppelt", t))
+			errs = append(errs, fmt.Errorf("connector.yml: tables: %q is listed twice", t))
 			continue
 		}
 		seen[name] = true
 		out = append(out, Dataset{Name: name, Query: "SELECT * FROM " + t, Raw: true})
 	}
 	if len(out) == 0 && len(errs) == 0 {
-		errs = append(errs, errors.New("connector.yml: kein Datensatz unter datasets oder tables"))
+		errs = append(errs, errors.New("connector.yml: no dataset under datasets or tables"))
 	}
 	return out, errors.Join(errs...)
 }
 
 var (
-	// Zeichenketten, Bezeichner in Anführungszeichen und Kommentare zählen beim Prüfen nicht mit.
+	// String literals, quoted identifiers and comments are ignored by the check.
 	literals = regexp.MustCompile(`'(?:[^']|'')*'|"[^"]*"|\[[^\]]*\]|` + "`[^`]*`" + `|--[^\n]*|/\*[\s\S]*?\*/`)
-	// Alles, was schreibt, Rechte ändert, Prozeduren ausführt oder Dateien liest.
-	forbidden    = regexp.MustCompile(`(?i)\b(insert|update|delete|merge|upsert|replace|drop|alter|create|truncate|rename|grant|revoke|deny|exec|execute|call|do|into|copy|declare|set|backup|restore|bulk|openrowset|opendatasource|openquery|openxml|dbcc|shutdown|kill|lock|vacuum|analyze|reindex|cluster|listen|notify|load|import|xp_\w+|sp_\w+|lo_\w+|dblink\w*|pg_read\w*|pg_ls\w*|pg_write\w*|pg_terminate_backend|pg_cancel_backend|pg_sleep\w*|set_config|nextval|setval|waitfor)\b`)
+	// Anything that writes, changes permissions, runs procedures or reads files.
+	forbidden    = regexp.MustCompile(`(?i)\b(insert|update|delete|merge|upsert|drop|alter|create|truncate|rename|grant|revoke|deny|exec|execute|call|do|into|copy|declare|set|backup|restore|bulk|openrowset|opendatasource|openquery|openxml|dbcc|shutdown|kill|lock|vacuum|analyze|reindex|cluster|listen|notify|load|import|xp_\w+|sp_\w+|lo_\w+|dblink\w*|pg_read\w*|pg_ls\w*|pg_write\w*|pg_terminate_backend|pg_cancel_backend|pg_sleep\w*|set_config|nextval|setval|waitfor)\b`)
 	startsSelect = regexp.MustCompile(`(?i)^\s*(select|with)\b`)
-	// Schema und Name, je nur Buchstaben, Ziffern und _, z. B. dbo.NORTO_Materialien
+	// Schema and name, letters, digits and _ only, e.g. dbo.NORTO_MATERIALS
 	tableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,59}(\.[A-Za-z_][A-Za-z0-9_]{0,59})?$`)
 )
 
-// ValidateQuery lässt nur eine einzelne lesende Abfrage zu. Die eigentliche Grenze ist der Datenbank-Login mit
-// Leserecht nur auf die Views; das hier fängt Fehler und Übermut in der connector.yml vorher ab.
+// ValidateQuery allows a single read-only query. The real boundary is the database login with read access to
+// the views only; this catches mistakes in connector.yml early.
 func ValidateQuery(q string) error {
 	s := literals.ReplaceAllString(q, " ")
 	s = strings.TrimRight(strings.TrimSpace(s), "; \t\r\n")
 	if s == "" {
-		return errors.New("Abfrage fehlt")
+		return errors.New("query missing")
 	}
 	if !startsSelect.MatchString(s) {
-		return errors.New("nur SELECT (oder WITH ... SELECT) ist erlaubt")
+		return errors.New("only SELECT (or WITH ... SELECT) is allowed")
 	}
 	if strings.Contains(s, ";") {
-		return errors.New("nur eine Anweisung ist erlaubt")
+		return errors.New("only one statement is allowed")
 	}
 	if m := forbidden.FindString(s); m != "" {
-		return fmt.Errorf("%q ist nicht erlaubt, nur lesende Abfragen", strings.ToUpper(m))
+		return fmt.Errorf("%q is not allowed, read-only queries only", strings.ToUpper(m))
 	}
 	return nil
 }
 
-// LoadDotenv setzt Werte aus der Datei, die nicht schon in der Umgebung stehen.
+// LoadDotenv sets values from the file that are not already in the environment.
 func LoadDotenv(path string) error {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -296,8 +296,10 @@ func LoadDotenv(path string) error {
 	return sc.Err()
 }
 
+// get reads a variable. A value starting with "# " is a comment: Docker Compose turns
+// "NORTO_ENROLL_CODE=   # note" into the note as value (older env.example files had that form).
 func get(k, def string) string {
-	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" && !strings.HasPrefix(v, "# ") {
 		return v
 	}
 	return def

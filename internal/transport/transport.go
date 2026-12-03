@@ -1,4 +1,4 @@
-// Package transport spricht mit Norto: koppeln, signieren (Ed25519), verschlüsseln (HPKE), senden, wiederholen.
+// Package transport talks to Norto: enroll, sign (Ed25519), encrypt (HPKE), send, retry.
 package transport
 
 import (
@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -27,28 +28,34 @@ import (
 )
 
 var (
-	ErrBlocked     = errors.New("der Connector ist in Norto gesperrt; neu koppeln mit neuem Code aus Norto")
-	ErrTooOld      = errors.New("Norto verlangt eine neuere Version: docker compose pull && docker compose up -d")
-	ErrAuth        = errors.New("Norto lehnt Signatur oder Uhrzeit ab (Uhr des Servers prüfen, sonst neu koppeln)")
-	ErrNotEnrolled = errors.New("nicht gekoppelt: NORTO_ENROLL_CODE aus Norto → Einstellungen → Schnittstellen in die .env eintragen")
+	ErrBlocked     = errors.New("connector is blocked in Norto; enroll again with a new code from Norto")
+	ErrTooOld      = errors.New("Norto requires a newer version: docker compose pull && docker compose up -d")
+	ErrAuth        = errors.New("Norto rejected the request (check the server clock, otherwise enroll again)")
+	ErrNotEnrolled = errors.New("not enrolled: put NORTO_ENROLL_CODE from Norto (Settings, Integrations) into .env")
+	ErrKeySig      = errors.New("new Norto key is not signed by Norto; key not accepted")
 )
 
-// Verfahren nach RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305.
+// RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305.
 var (
 	KEM  = hpke.DHKEM(ecdh.X25519())
 	KDF  = hpke.HKDFSHA256()
 	AEAD = hpke.ChaCha20Poly1305()
 )
 
-// BatchInfo bindet den Geheimtext an Connector, Lieferung und Nummer; vertauschte Header lassen das Entschlüsseln scheitern.
+// BatchInfo binds the ciphertext to connector, batch and sequence; swapped headers make decryption fail.
 func BatchInfo(connectorID, batchID string, seq int64) []byte {
 	return fmt.Appendf(nil, "norto-batch-v1|%s|%s|%d", connectorID, batchID, seq)
 }
 
-// SigningString ist, was Ed25519 unterschreibt: Methode, Pfad, Zeitstempel, Nonce, SHA-256 des Inhalts, je eine Zeile.
+// SigningString is what the connector signs: method, path, timestamp, nonce, SHA-256 of the body, one per line.
 func SigningString(method, path, ts, nonce string, body []byte) []byte {
 	sum := sha256.Sum256(body)
 	return []byte(method + "\n" + path + "\n" + ts + "\n" + nonce + "\n" + hex.EncodeToString(sum[:]))
+}
+
+// KeyMessage is what Norto signs with its long-term signing key for every HPKE key it hands out.
+func KeyMessage(keyID, nortoKey string) []byte {
+	return []byte("norto-key-v1|" + keyID + "|" + nortoKey)
 }
 
 type Status struct {
@@ -57,9 +64,16 @@ type Status struct {
 	Counts    any    `json:"counts"`
 }
 
+// NortoKey is the HPKE key in enroll and heartbeat replies, signed by Norto's long-term signing key.
+type NortoKey struct {
+	KeyID      string `json:"key_id"`
+	NortoKey   string `json:"norto_key"`
+	SigningKey string `json:"signing_key"`
+	KeySig     string `json:"key_sig"`
+}
+
 type HeartbeatReply struct {
-	KeyID             string `json:"key_id"`
-	NortoKey          string `json:"norto_key"`
+	NortoKey
 	MinVersion        string `json:"min_version"`
 	FullSyncRequested bool   `json:"full_sync_requested"`
 }
@@ -70,7 +84,7 @@ type Client struct {
 	St                    *state.Store
 	Log                   *slog.Logger
 	Now                   func() time.Time
-	Backoff               time.Duration // erste Pause, verdoppelt sich je Versuch
+	Backoff               time.Duration // first pause, doubles per try
 	Tries                 int
 
 	last     Status
@@ -88,8 +102,7 @@ func New(base, version, driver string, st *state.Store, log *slog.Logger) *Clien
 
 func (c *Client) Enrolled() bool { return c.St.Get("connector_id") != "" }
 
-// EnsureEnrolled koppelt beim ersten Start oder wenn ein neuer Code in der .env steht.
-// Der private Schlüssel entsteht hier und verlässt den Container nie.
+// EnsureEnrolled enrolls on first start or when a new code is in .env. The private key never leaves the container.
 func (c *Client) EnsureEnrolled(ctx context.Context, code string) error {
 	if code == "" {
 		if !c.Enrolled() {
@@ -100,7 +113,7 @@ func (c *Client) EnsureEnrolled(ctx context.Context, code string) error {
 	sum := sha256.Sum256([]byte(code))
 	codeHash := hex.EncodeToString(sum[:])
 	if c.Enrolled() && c.St.Get("enroll_code_hash") == codeHash {
-		return nil // mit diesem Code schon gekoppelt
+		return nil
 	}
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -109,46 +122,62 @@ func (c *Client) EnsureEnrolled(ctx context.Context, code string) error {
 	body, _ := json.Marshal(map[string]string{"code": code, "public_key": base64.StdEncoding.EncodeToString(pub), "version": c.Version, "driver": c.Driver})
 	status, b, err := c.do(ctx, "/v1/enroll", body, nil, false)
 	if err != nil {
-		return fmt.Errorf("koppeln: %w", err)
+		return fmt.Errorf("enroll: %w", err)
 	}
 	if status != http.StatusCreated {
-		return fmt.Errorf("koppeln: Norto antwortet %d (Code abgelaufen oder schon benutzt? Neuen Code in Norto erzeugen)", status)
+		return fmt.Errorf("enroll: Norto answered %d %s (code expired or already used? Create a new code in Norto)", status, reason(b))
 	}
 	var r struct {
+		NortoKey
 		ConnectorID string `json:"connector_id"`
-		NortoKey    string `json:"norto_key"`
-		KeyID       string `json:"key_id"`
 	}
 	if err := json.Unmarshal(b, &r); err != nil || r.ConnectorID == "" || r.KeyID == "" {
-		return errors.New("koppeln: Antwort von Norto unvollständig")
+		return errors.New("enroll: incomplete reply from Norto")
 	}
-	if _, err := ParseNortoKey(r.NortoKey); err != nil {
-		return fmt.Errorf("koppeln: %w", err)
+	if _, err := ParseNortoKey(r.NortoKey.NortoKey); err != nil {
+		return fmt.Errorf("enroll: %w", err)
 	}
-	// Neue Kopplung: neue Nummernfolge, nächster Lauf ist ein voller Abgleich.
+	// The signing key is pinned here; every later key change must be signed with it.
+	if r.SigningKey != "" && verifyKey(r.SigningKey, r.NortoKey) != nil {
+		return fmt.Errorf("enroll: %w", ErrKeySig)
+	}
+	// New enrollment: new sequence, next run is a full sync.
 	if err := c.St.Set("connector_id", r.ConnectorID, "private_key", base64.StdEncoding.EncodeToString(priv.Seed()),
-		"norto_key", r.NortoKey, "key_id", r.KeyID, "enroll_code_hash", codeHash, "blocked", "", "sequence", "0", "last_full", ""); err != nil {
+		"norto_key", r.NortoKey.NortoKey, "key_id", r.KeyID, "signing_key", r.SigningKey, "enroll_code_hash", codeHash,
+		"blocked", "", "sequence", "0", "last_full", ""); err != nil {
 		return err
 	}
-	c.Log.Info("gekoppelt", "connector_id", r.ConnectorID)
+	c.Log.Info("enrolled", "connector_id", r.ConnectorID)
 	return nil
 }
 
 func ParseNortoKey(b64 string) (hpke.PublicKey, error) {
 	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
-		return nil, errors.New("Norto-Schlüssel ist kein Base64")
+		return nil, errors.New("Norto key is not base64")
 	}
 	pk, err := KEM.NewPublicKey(raw)
 	if err != nil {
-		return nil, fmt.Errorf("Norto-Schlüssel ungültig: %w", err)
+		return nil, fmt.Errorf("Norto key invalid: %w", err)
 	}
 	return pk, nil
 }
 
-// Heartbeat meldet den Zustand und holt einen neuen Norto-Schlüssel, wenn sich key_id geändert hat.
+func verifyKey(signingKey string, k NortoKey) error {
+	pub, err1 := base64.StdEncoding.DecodeString(signingKey)
+	sig, err2 := base64.StdEncoding.DecodeString(k.KeySig)
+	if err1 != nil || err2 != nil || len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, KeyMessage(k.KeyID, k.NortoKey), sig) {
+		return ErrKeySig
+	}
+	return nil
+}
+
+// Heartbeat reports the state and takes a new Norto key when key_id changed.
 func (c *Client) Heartbeat(ctx context.Context, s Status) (HeartbeatReply, error) {
 	c.last = s
+	if r := []rune(s.LastError); len(r) > 1000 { // Norto accepts at most 2000 characters
+		s.LastError = string(r[:1000]) + "..."
+	}
 	var r HeartbeatReply
 	body, _ := json.Marshal(struct {
 		Version string `json:"version"`
@@ -160,25 +189,48 @@ func (c *Client) Heartbeat(ctx context.Context, s Status) (HeartbeatReply, error
 		return r, err
 	}
 	if status != http.StatusOK {
-		return r, fmt.Errorf("heartbeat: Norto antwortet %d", status)
+		return r, fmt.Errorf("heartbeat: Norto answered %d %s", status, reason(b))
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
 		return r, fmt.Errorf("heartbeat: %w", err)
 	}
-	if r.KeyID != "" && r.KeyID != c.St.Get("key_id") {
-		if _, err := ParseNortoKey(r.NortoKey); err != nil {
-			return r, fmt.Errorf("Schlüsselwechsel: %w", err)
-		}
-		if err := c.St.Set("norto_key", r.NortoKey, "key_id", r.KeyID); err != nil {
-			return r, err
-		}
-		c.Log.Info("Norto-Schlüssel gewechselt", "key_id", r.KeyID)
+	if err := c.takeKey(r.NortoKey); err != nil {
+		return r, err
 	}
 	c.keyStale = false
 	return r, nil
 }
 
-// Send packt (zstd), verschlüsselt (HPKE) und sendet eine Lieferung. 409 heißt: schon angekommen, also Erfolg.
+// takeKey stores a new Norto key. With a pinned signing key it must carry Norto's signature. Connectors enrolled
+// before signatures existed pin the signing key from the first heartbeat that has one.
+func (c *Client) takeKey(k NortoKey) error {
+	pinned := c.St.Get("signing_key")
+	if pinned == "" && k.SigningKey != "" {
+		if err := verifyKey(k.SigningKey, k); err != nil {
+			return err
+		}
+		if err := c.St.Set("signing_key", k.SigningKey); err != nil {
+			return err
+		}
+		pinned = k.SigningKey
+	}
+	if k.KeyID == "" || k.KeyID == c.St.Get("key_id") {
+		return nil
+	}
+	if pinned != "" && verifyKey(pinned, k) != nil {
+		return ErrKeySig
+	}
+	if _, err := ParseNortoKey(k.NortoKey); err != nil {
+		return fmt.Errorf("key change: %w", err)
+	}
+	if err := c.St.Set("norto_key", k.NortoKey, "key_id", k.KeyID); err != nil {
+		return err
+	}
+	c.Log.Info("Norto key changed", "key_id", k.KeyID)
+	return nil
+}
+
+// Send compresses (zstd), encrypts (HPKE) and sends one batch. 409 means already received, so it counts as success.
 func (c *Client) Send(ctx context.Context, _ string, plain []byte) error {
 	if c.keyStale {
 		if _, err := c.Heartbeat(ctx, c.last); err != nil {
@@ -204,26 +256,26 @@ func (c *Client) Send(ctx context.Context, _ string, plain []byte) error {
 		return err
 	}
 	if status != http.StatusAccepted && status != http.StatusConflict {
-		return fmt.Errorf("Lieferung: Norto antwortet %d", status)
+		return fmt.Errorf("batch: Norto answered %d %s", status, reason(b))
 	}
 	var r struct {
 		KeyID string `json:"key_id"`
 	}
 	if json.Unmarshal(b, &r) == nil && r.KeyID != "" && r.KeyID != keyID {
-		c.keyStale = true // vor der nächsten Lieferung neuen Schlüssel holen
+		c.keyStale = true // fetch the new key before the next batch
 	}
 	return nil
 }
 
-// Complete schließt einen vollen Abgleich ab; Norto setzt danach alles inaktiv, was darin fehlte.
+// Complete finishes a full sync; Norto then deactivates whatever was missing from it.
 func (c *Client) Complete(ctx context.Context, syncID, dataset string, total int) error {
 	body, _ := json.Marshal(map[string]any{"dataset": dataset, "total": total})
-	status, _, err := c.do(ctx, "/v1/syncs/"+syncID+"/complete", body, nil, true)
+	status, b, err := c.do(ctx, "/v1/syncs/"+syncID+"/complete", body, nil, true)
 	if err != nil {
 		return err
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("Abschluss: Norto antwortet %d", status)
+		return fmt.Errorf("complete: Norto answered %d %s", status, reason(b))
 	}
 	return nil
 }
@@ -255,7 +307,7 @@ func (c *Client) do(ctx context.Context, path string, body []byte, hdr map[strin
 			resp.Body.Close()
 			switch s := resp.StatusCode; {
 			case s == http.StatusUnauthorized:
-				return s, b, ErrAuth
+				return s, b, fmt.Errorf("%w: %s", ErrAuth, reason(b))
 			case s == http.StatusGone:
 				c.St.Set("blocked", "1")
 				return s, b, ErrBlocked
@@ -265,9 +317,9 @@ func (c *Client) do(ctx context.Context, path string, body []byte, hdr map[strin
 				if sec, e := strconv.Atoi(resp.Header.Get("Retry-After")); e == nil {
 					wait = time.Duration(sec) * time.Second
 				}
-				err = errors.New("Norto bittet um langsameres Senden (429)")
+				err = errors.New("Norto asks to slow down (429)")
 			case s >= 500:
-				err = fmt.Errorf("Norto antwortet %d", s)
+				err = fmt.Errorf("Norto answered %d", s)
 			default:
 				return s, b, nil
 			}
@@ -278,13 +330,28 @@ func (c *Client) do(ctx context.Context, path string, body []byte, hdr map[strin
 		if wait == 0 {
 			wait = c.Backoff << try
 		}
-		c.Log.Warn("neuer Versuch", "pfad", path, "pause", wait.String(), "fehler", err.Error())
+		c.Log.Warn("retrying", "path", path, "pause", wait.String(), "error", err.Error())
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
 			return 0, nil, ctx.Err()
 		}
 	}
+}
+
+// reason pulls Norto's short error text out of a reply ({"error": "..."} or plain text).
+func reason(b []byte) string {
+	var r struct {
+		Error string `json:"error"`
+	}
+	s := strings.TrimSpace(string(b))
+	if json.Unmarshal(b, &r) == nil {
+		s = r.Error
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return s
 }
 
 func (c *Client) sign(req *http.Request, body []byte) error {

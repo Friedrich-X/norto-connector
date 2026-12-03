@@ -1,5 +1,5 @@
--- Ein kleines Beispiel-ERP. Die Tabellen enthalten auch Daten, die Norto nie sehen darf (IBAN, Umsatz,
--- Einkaufspreis). Der Login norto_read darf nur die drei Views lesen.
+-- A small sample ERP (German table names, as in many customer systems). The tables also hold data Norto must
+-- never see (IBAN, revenue, purchase price). The login norto_read may only read the three views.
 
 CREATE TABLE lieferanten (nr text PRIMARY KEY, name text, land text, ust_id text, ort text, gesperrt int, iban text, umsatz numeric);
 INSERT INTO lieferanten VALUES
@@ -27,5 +27,5 @@ CREATE VIEW norto_materials AS
 CREATE VIEW norto_sources AS
   SELECT artikel AS article_number, lieferant AS erp_number, rolle AS role, lief_artikelnr AS supplier_article_number FROM bezugsquellen;
 
-CREATE ROLE norto_read LOGIN PASSWORD 'nur-lesen';
+CREATE ROLE norto_read LOGIN PASSWORD 'read-only';
 GRANT SELECT ON norto_suppliers, norto_materials, norto_sources TO norto_read;

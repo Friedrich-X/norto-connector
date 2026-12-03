@@ -16,10 +16,10 @@ import (
 	"github.com/Friedrich-X/norto-connector/internal/source"
 )
 
-// Normalize macht aus einer Zeile der Quelle Schlüssel und Daten im Vertragsformat. Der Schlüssel kommt auch dann
-// zurück, wenn nur ein Datenfeld ungültig ist. Fehlermeldungen enthalten nie Werte aus der Zeile.
+// Normalize turns a source row into key and data in contract format. The key is returned even when only a data
+// field is invalid. Error messages never contain row values.
 //
-// Optionale Felder: Spalte fehlt -> nicht gesendet (Norto behält seinen Wert), Spalte leer -> null (Norto leert).
+// Optional fields: column missing -> not sent (Norto keeps its value), column empty -> null (Norto clears it).
 func Normalize(spec config.Spec, mapping map[string]string, row source.Row) (key, data map[string]any, err error) {
 	key, data = map[string]any{}, map[string]any{}
 	var errs []error
@@ -37,12 +37,12 @@ func Normalize(spec config.Spec, mapping map[string]string, row source.Row) (key
 			errs = append(errs, fmt.Errorf("%s: %w", f, verr))
 		case v == nil && must && !present:
 			if col == f {
-				errs = append(errs, fmt.Errorf("Spalte %s fehlt", col))
+				errs = append(errs, fmt.Errorf("column %s missing", col))
 			} else {
-				errs = append(errs, fmt.Errorf("Spalte %s für %s fehlt", col, f))
+				errs = append(errs, fmt.Errorf("column %s for %s missing", col, f))
 			}
 		case v == nil && must:
-			errs = append(errs, fmt.Errorf("Pflichtfeld %s ist leer", f))
+			errs = append(errs, fmt.Errorf("required field %s is empty", f))
 		case v == nil && (!present || spec.IsKey(f)):
 			continue
 		case spec.IsKey(f):
@@ -86,29 +86,29 @@ func value(field string, raw any) (any, error) {
 		case "0", "false", "f", "no", "n", "nein":
 			return false, nil
 		}
-		return nil, errors.New("ist kein Ja/Nein-Wert")
+		return nil, errors.New("is not a yes/no value")
 	case "country_code":
-		// AX kennt Varianten wie „CH-BE“, „NLD-AUT“ oder „GBR Dritt“: zählt nur der Teil vorn
+		// AX has variants like "CH-BE", "NLD-AUT" or "GBR Dritt": only the leading part counts
 		parts := strings.FieldsFunc(s, func(r rune) bool { return r == '-' || r == ' ' || r == '_' })
 		if len(parts) == 0 {
-			return nil, errors.New("ist kein ISO-Ländercode")
+			return nil, errors.New("is not an ISO country code")
 		}
 		s = strings.ToUpper(parts[0])
 		if c, ok := countries[s]; ok {
 			s = c
 		}
 		if !iso2.MatchString(s) {
-			return nil, errors.New("ist kein ISO-Ländercode")
+			return nil, errors.New("is not an ISO country code")
 		}
 		return s, nil
 	case "role":
 		s = strings.ToLower(s)
 		if !slices.Contains([]string{"primary", "secondary", "quality", "sales", "emergency"}, s) {
-			return nil, errors.New("muss primary, secondary, quality, sales oder emergency sein")
+			return nil, errors.New("must be primary, secondary, quality, sales or emergency")
 		}
 		return s, nil
 	case "iban", "bic":
-		// Leerzeichen raus; Unlesbares wird weggelassen statt die Zeile zu verwerfen
+		// Strip spaces; unreadable values are dropped instead of rejecting the row
 		s = strings.ToUpper(strings.ReplaceAll(s, " ", ""))
 		if (field == "iban" && !iban.MatchString(s)) || (field == "bic" && !bic.MatchString(s)) {
 			return nil, nil
@@ -117,8 +117,8 @@ func value(field string, raw any) (any, error) {
 	case "purchaser_email":
 		return strings.ToLower(s), nil
 	case "email":
-		// Allgemeine Adresse ist oft schlecht gepflegt („info(at)…“); dann eben keine, statt die Zeile zu verwerfen
-		// Mehrere Adressen („a@x.de; b@x.de“) und Reste wie Anführungszeichen oder spitze Klammern
+		// The general address is often badly maintained ("info(at)..."); then none, instead of rejecting the row.
+		// Takes the first of several addresses ("a@x.de; b@x.de") and strips quotes and angle brackets.
 		parts := strings.FieldsFunc(s, func(r rune) bool { return r == ';' || r == ',' || r == ' ' })
 		if len(parts) == 0 {
 			return nil, nil
@@ -135,19 +135,19 @@ func value(field string, raw any) (any, error) {
 		return s, nil
 	case "year":
 		if !year.MatchString(s) {
-			return nil, errors.New("ist kein Jahr")
+			return nil, errors.New("is not a year")
 		}
 		return s, nil
 	case "currency":
 		if s = strings.ToUpper(s); !currency.MatchString(s) {
-			return nil, errors.New("ist kein Währungscode")
+			return nil, errors.New("is not a currency code")
 		}
 		return s, nil
 	case "quantity", "net_amount":
 		if !decimal.MatchString(s) {
-			return nil, errors.New("ist keine Zahl mit Punkt")
+			return nil, errors.New("is not a number with a decimal point")
 		}
-		if i := strings.IndexByte(s, '.'); i >= 0 { // 160.0000000000 -> 160, höchstens 10 Nachkommastellen
+		if i := strings.IndexByte(s, '.'); i >= 0 { // 160.0000000000 -> 160, at most 10 decimals
 			s = strings.TrimRight(strings.TrimRight(s[:min(len(s), i+11)], "0"), ".")
 		}
 		if s == "-0" {
@@ -158,9 +158,9 @@ func value(field string, raw any) (any, error) {
 	return s, nil
 }
 
-// Raw nimmt eine Zeile unverändert, nur als Text (Datum ISO, leer = null). Schlüssel ist ihr Prüfwert: eine geänderte
-// Zeile kommt als neue, die alte als gelöscht. Was davon in Norto ankommt, filtert Norto je Firma.
-// ponytail: zwei völlig gleiche Zeilen sind eine; die Views liefern Summen und Stammdaten, keine Einzelbuchungen.
+// Raw takes a row unchanged, as text only (dates ISO, empty = null). The key is its hash: a changed row arrives
+// as a new one and the old one as deleted. Norto filters per customer what it keeps.
+// Two identical rows count as one; the views deliver totals and master data, not single postings.
 func Raw(row source.Row) (key, data map[string]any) {
 	data = make(map[string]any, len(row))
 	for c, v := range row {
@@ -170,12 +170,12 @@ func Raw(row source.Row) (key, data map[string]any) {
 			data[c] = nil
 		}
 	}
-	b, _ := json.Marshal(data) // Schlüssel sortiert, also stabil
+	b, _ := json.Marshal(data) // keys sorted, so stable
 	sum := sha256.Sum256(b)
 	return map[string]any{"_row": hex.EncodeToString(sum[:])}, data
 }
 
-// text macht aus jedem Treiberwert einen getrimmten Text; Datum als ISO.
+// text turns any driver value into trimmed text; dates as ISO.
 func text(raw any) string {
 	switch v := raw.(type) {
 	case nil:
@@ -200,8 +200,8 @@ func text(raw any) string {
 	}
 }
 
-// countries: ISO-3 und alte Kfz-Kennzeichen, wie sie in deutschen ERP vorkommen, auf ISO-2.
-// ponytail: die üblichen Handelsländer, nicht alle 249; fehlt eines, meldet check die Zeile.
+// countries maps ISO-3 and old vehicle codes, as found in German ERPs, to ISO-2.
+// Common trading countries only, not all 249; a missing one shows up as an invalid row in check.
 var countries = func() map[string]string {
 	m := map[string]string{}
 	for _, p := range strings.Fields(`DEU:DE AUT:AT CHE:CH FRA:FR ITA:IT ESP:ES PRT:PT NLD:NL BEL:BE LUX:LU DNK:DK SWE:SE

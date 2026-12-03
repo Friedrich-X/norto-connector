@@ -1,4 +1,4 @@
-// Package state hält den lokalen Stand in SQLite (/data/state.db): Hash je Zeile, Kopplung, letzter Lauf.
+// Package state keeps the local state in SQLite (/data/state.db): hash per row, enrollment, last run.
 package state
 
 import (
@@ -7,14 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
+	"syscall"
 
 	_ "modernc.org/sqlite"
 )
 
 type Store struct{ db *sql.DB }
 
-// Change ist eine von Norto quittierte Änderung, die den Stand fortschreibt.
+// Change is a change acknowledged by Norto that advances the state.
 type Change struct {
 	Key, Hash string
 	Delete    bool
@@ -24,11 +24,20 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "state.db")+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=temp_store(2)")
+	os.Chmod(dir, 0o700) // also an existing volume
+	// state.db holds the private key. Create it 0600 first: SQLite gives -wal and -shm the same mode.
+	path := filepath.Join(dir, "state.db")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1) // eine Verbindung, damit die TEMP-Tabelle seen bleibt
+	f.Close()
+	os.Chmod(path, 0o600)
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=temp_store(2)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // one connection, so the TEMP table seen survives
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 		CREATE TABLE IF NOT EXISTS rows (dataset TEXT NOT NULL, key TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (dataset, key)) WITHOUT ROWID;
@@ -37,8 +46,20 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("state: %w", err)
 	}
-	os.Chmod(filepath.Join(dir, "state.db"), 0o600) // enthält den privaten Schlüssel
 	return &Store{db}, nil
+}
+
+// Lock holds dir for one run, so "once" next to "run" never uses the same sequence. Waits until free.
+func Lock(dir string) (unlock func(), err error) {
+	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { f.Close() }, nil // closing releases the lock
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -49,7 +70,7 @@ func (s *Store) Get(k string) string {
 	return v
 }
 
-// Set schreibt mehrere Werte in einem Rutsch: Set("a", "1", "b", "2").
+// Set writes several values at once: Set("a", "1", "b", "2").
 func (s *Store) Set(kv ...string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -64,11 +85,11 @@ func (s *Store) Set(kv ...string) error {
 	return tx.Commit()
 }
 
-// NextSeq zählt die laufende Nummer hoch und merkt sie sich, bevor gesendet wird. Lücken sind erlaubt, Wiederholungen nie.
-func (s *Store) NextSeq() (int64, error) {
-	n, _ := strconv.ParseInt(s.Get("sequence"), 10, 64)
-	n++
-	return n, s.Set("sequence", strconv.FormatInt(n, 10))
+// NextSeq increments the sequence in one step and stores it before sending. Gaps are fine, repeats never.
+func (s *Store) NextSeq() (n int64, err error) {
+	err = s.db.QueryRow(`INSERT INTO meta (k, v) VALUES ('sequence', '1')
+		ON CONFLICT (k) DO UPDATE SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT) RETURNING CAST(v AS INTEGER)`).Scan(&n)
+	return n, err
 }
 
 func (s *Store) ResetSeen() error {
@@ -76,7 +97,7 @@ func (s *Store) ResetSeen() error {
 	return err
 }
 
-// See merkt den Schlüssel als gelesen und liefert den gespeicherten Hash.
+// See marks the key as read and returns the stored hash.
 func (s *Store) See(dataset, key string) (hash string, known bool, err error) {
 	if _, err = s.db.Exec(`INSERT OR IGNORE INTO seen (key) VALUES (?)`, key); err != nil {
 		return
@@ -88,8 +109,8 @@ func (s *Store) See(dataset, key string) (hash string, known bool, err error) {
 	return hash, err == nil, err
 }
 
-// Unseen liefert die Schlüssel, die im Stand stehen, in diesem Lauf aber nicht gelesen wurden.
-// ponytail: alle Schlüssel im Speicher, reicht bis in die Hunderttausende; sonst seitenweise lesen.
+// Unseen returns the keys in the state that were not read in this run.
+// All keys in memory: fine up to hundreds of thousands; page through them beyond that.
 func (s *Store) Unseen(dataset string) ([]string, error) {
 	rows, err := s.db.Query(`SELECT key FROM rows WHERE dataset = ? AND key NOT IN (SELECT key FROM seen) ORDER BY key`, dataset)
 	if err != nil {
@@ -107,7 +128,7 @@ func (s *Store) Unseen(dataset string) ([]string, error) {
 	return out, rows.Err()
 }
 
-// Apply schreibt den Stand für einen quittierten Block fort.
+// Apply advances the state for an acknowledged batch.
 func (s *Store) Apply(dataset string, changes []Change) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -127,7 +148,7 @@ func (s *Store) Apply(dataset string, changes []Change) error {
 	return tx.Commit()
 }
 
-// Count liefert die Zahl der Zeilen im Stand je Datensatz.
+// Count returns the number of rows in the state per dataset.
 func (s *Store) Count(dataset string) int {
 	var n int
 	s.db.QueryRow(`SELECT count(*) FROM rows WHERE dataset = ?`, dataset).Scan(&n)
