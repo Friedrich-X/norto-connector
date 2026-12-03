@@ -207,6 +207,21 @@ func TestKeyChangeNeedsNortoSignature(t *testing.T) {
 	}
 }
 
+func TestReplayedOldKeySignatureIsRejected(t *testing.T) {
+	v := setup(t, sup("1", "A", "DE"))
+	old := v.st.Get("key_id")
+	v.f.RotateKey()
+	v.c.Now = func() time.Time { return time.Now().Add(25 * time.Hour) } // signature captured a day ago
+	v.f.Now = v.c.Now
+	v.f.KeyValidity = -time.Hour // what an attacker replays has long expired
+	if _, err := v.c.Heartbeat(context.Background(), transport.Status{}); !errors.Is(err, transport.ErrKeySig) {
+		t.Fatalf("want ErrKeySig, got %v", err)
+	}
+	if v.st.Get("key_id") != old {
+		t.Fatal("expired key taken")
+	}
+}
+
 func TestLegacyConnectorPinsSigningKeyOnHeartbeat(t *testing.T) {
 	v := setup(t, sup("1", "A", "DE"))
 	v.st.Set("signing_key", "") // enrolled before Norto signed its keys

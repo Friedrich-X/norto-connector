@@ -53,9 +53,10 @@ func SigningString(method, path, ts, nonce string, body []byte) []byte {
 	return []byte(method + "\n" + path + "\n" + ts + "\n" + nonce + "\n" + hex.EncodeToString(sum[:]))
 }
 
-// KeyMessage is what Norto signs with its long-term signing key for every HPKE key it hands out.
-func KeyMessage(keyID, nortoKey string) []byte {
-	return []byte("norto-key-v1|" + keyID + "|" + nortoKey)
+// KeyMessage is what Norto signs with its long-term signing key for every HPKE key it hands out. validUntil
+// (Unix seconds) keeps a captured old signature from being replayed after a key change.
+func KeyMessage(keyID, nortoKey string, validUntil int64) []byte {
+	return fmt.Appendf(nil, "norto-key-v1|%s|%s|%d", keyID, nortoKey, validUntil)
 }
 
 type Status struct {
@@ -70,6 +71,7 @@ type NortoKey struct {
 	NortoKey   string `json:"norto_key"`
 	SigningKey string `json:"signing_key"`
 	KeySig     string `json:"key_sig"`
+	ValidUntil int64  `json:"key_valid_until"`
 }
 
 type HeartbeatReply struct {
@@ -138,7 +140,7 @@ func (c *Client) EnsureEnrolled(ctx context.Context, code string) error {
 		return fmt.Errorf("enroll: %w", err)
 	}
 	// The signing key is pinned here; every later key change must be signed with it.
-	if r.SigningKey != "" && verifyKey(r.SigningKey, r.NortoKey) != nil {
+	if r.SigningKey != "" && c.verifyKey(r.SigningKey, r.NortoKey) != nil {
 		return fmt.Errorf("enroll: %w", ErrKeySig)
 	}
 	// New enrollment: new sequence, next run is a full sync.
@@ -163,11 +165,14 @@ func ParseNortoKey(b64 string) (hpke.PublicKey, error) {
 	return pk, nil
 }
 
-func verifyKey(signingKey string, k NortoKey) error {
+func (c *Client) verifyKey(signingKey string, k NortoKey) error {
 	pub, err1 := base64.StdEncoding.DecodeString(signingKey)
 	sig, err2 := base64.StdEncoding.DecodeString(k.KeySig)
-	if err1 != nil || err2 != nil || len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, KeyMessage(k.KeyID, k.NortoKey), sig) {
+	if err1 != nil || err2 != nil || len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, KeyMessage(k.KeyID, k.NortoKey, k.ValidUntil), sig) {
 		return ErrKeySig
+	}
+	if c.Now().Unix() > k.ValidUntil {
+		return fmt.Errorf("%w (signature expired)", ErrKeySig)
 	}
 	return nil
 }
@@ -206,7 +211,7 @@ func (c *Client) Heartbeat(ctx context.Context, s Status) (HeartbeatReply, error
 func (c *Client) takeKey(k NortoKey) error {
 	pinned := c.St.Get("signing_key")
 	if pinned == "" && k.SigningKey != "" {
-		if err := verifyKey(k.SigningKey, k); err != nil {
+		if err := c.verifyKey(k.SigningKey, k); err != nil {
 			return err
 		}
 		if err := c.St.Set("signing_key", k.SigningKey); err != nil {
@@ -217,8 +222,10 @@ func (c *Client) takeKey(k NortoKey) error {
 	if k.KeyID == "" || k.KeyID == c.St.Get("key_id") {
 		return nil
 	}
-	if pinned != "" && verifyKey(pinned, k) != nil {
-		return ErrKeySig
+	if pinned != "" {
+		if err := c.verifyKey(pinned, k); err != nil {
+			return err
+		}
 	}
 	if _, err := ParseNortoKey(k.NortoKey); err != nil {
 		return fmt.Errorf("key change: %w", err)

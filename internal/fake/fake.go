@@ -5,6 +5,7 @@ package fake
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/ed25519"
 	"crypto/hpke"
 	"crypto/rand"
@@ -41,6 +42,7 @@ type Server struct {
 	FailAfter         int                // > 0: after this many accepted batches /batches answers 503
 	Log               io.Writer          // not nil: log every request and every decrypted batch
 	Signer            ed25519.PrivateKey // Norto's long-term key that signs every HPKE key
+	KeyValidity       time.Duration      // how long a key signature is valid, default 24h
 
 	Accepted   int
 	Completed  []string // datasets with a completed full sync
@@ -183,8 +185,9 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 func (s *Server) signedKey() map[string]any {
 	k := s.keys[0]
 	pub := b64(k.priv.PublicKey().Bytes())
+	until := s.Now().Add(cmp.Or(s.KeyValidity, 24*time.Hour)).Unix()
 	return map[string]any{"key_id": k.id, "norto_key": pub, "signing_key": b64(s.Signer.Public().(ed25519.PublicKey)),
-		"key_sig": b64(ed25519.Sign(s.Signer, transport.KeyMessage(k.id, pub)))}
+		"key_sig": b64(ed25519.Sign(s.Signer, transport.KeyMessage(k.id, pub, until))), "key_valid_until": until}
 }
 
 // signed checks sender, time, nonce, signature, block and version before the handler runs (under lock).
