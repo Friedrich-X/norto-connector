@@ -1,36 +1,27 @@
-# Dynamics AX on SQL Server. IT creates the views; the login norto_read only gets SELECT on them:
-#   CREATE LOGIN norto_read WITH PASSWORD = '...';
-#   USE AX; CREATE USER norto_read FOR LOGIN norto_read;
-#   GRANT SELECT ON dbo.NORTO_SUPPLIERS TO norto_read;  -- and the other three views
+# Dynamics AX on SQL Server.
 #
-# Simplest way: only list the views; the connector sends them unchanged and Norto filters (raw mode).
-# Then leave out everything from "datasets:" on.
-# tables:
-#   - dbo.NORTO_SUPPLIERS
-#   - dbo.NORTO_MATERIALS
-#
-# Or one query per dataset in the shape Norto expects:
-datasets:
-  suppliers:
-    query: SELECT * FROM dbo.NORTO_SUPPLIERS
-  sites:
-    query: SELECT * FROM dbo.NORTO_SITES
-  materials:
-    query: SELECT * FROM dbo.NORTO_MATERIALS
-  sources:
-    query: SELECT * FROM dbo.NORTO_SOURCES
-# If the views keep the AX column names: Norto field: view column
-mapping:
-  suppliers:
-    company: DATAAREAID             # legal entity; needed when numbers are per company
-    erp_number: ACCOUNTNUM
-    name: NAME
-    country_code: COUNTRYREGIONID   # ISO-3 like DEU becomes DE
-    vat_id: VATNUM
-    blocked: BLOCKED                # 0/1 or No/Yes
-  materials:
-    article_number: ITEMID
-    name: ITEMNAME
-    material_group_code: ITEMGROUPID   # Norto creates one material group per item group
-    material_group: ITEMGROUPNAME
-    unit: UNITID
+# 1. Create the views you want to release to Norto (any columns, Norto picks what it needs).
+# 2. Create a login that may only read these views:
+#      CREATE LOGIN norto_read WITH PASSWORD = '...';
+#      USE AX; CREATE USER norto_read FOR LOGIN norto_read;
+#      GRANT SELECT ON dbo.NORTO_SUPPLIERS, dbo.NORTO_MATERIALS TO norto_read;
+# 3. List the views below. That is all: the connector sends them unchanged, Norto sorts them in.
+tables:
+  - dbo.NORTO_SUPPLIERS
+  - dbo.NORTO_MATERIALS
+
+# Alternative, only if Norto asks for it: one query per dataset with your own column mapping instead of tables.
+# datasets:
+#   suppliers:
+#     query: SELECT * FROM dbo.NORTO_SUPPLIERS
+#   materials:
+#     query: SELECT * FROM dbo.NORTO_MATERIALS
+# mapping:
+#   suppliers:
+#     company: DATAAREAID
+#     erp_number: ACCOUNTNUM
+#     name: NAME
+#     country_code: COUNTRYREGIONID
+#   materials:
+#     article_number: ITEMID
+#     name: ITEMNAME

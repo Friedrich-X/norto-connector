@@ -76,6 +76,21 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+// The templates the customer downloads must work as they are and use raw mode (only view names).
+func TestDeployTemplates(t *testing.T) {
+	for _, f := range []string{"connector.dynamics-ax.yml", "connector.odoo.yml"} {
+		ds, err := loadDatasets(filepath.Join("..", "..", "deploy", f))
+		if err != nil || len(ds) == 0 {
+			t.Fatalf("%s: %v", f, err)
+		}
+		for _, d := range ds {
+			if !d.Raw {
+				t.Fatalf("%s: %s is not raw mode", f, d.Name)
+			}
+		}
+	}
+}
+
 func TestLoadTables(t *testing.T) {
 	dir := t.TempDir()
 	yml := filepath.Join(dir, "connector.yml")

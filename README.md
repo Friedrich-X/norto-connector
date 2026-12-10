@@ -4,7 +4,7 @@ A small container in your network. It reads suppliers, sites, materials and sour
 encrypted to Norto.
 
 - **Outbound only:** HTTPS (443) to `connect.norto.ai`. No open ports, no VPN, Norto never reaches into your network.
-- **You decide what is read:** the queries live with you in `connector.yml`. Norto cannot send or change queries.
+- **You decide what is read:** you list the views in `connector.yml`. Norto cannot send or change what is read.
   The connector only runs `SELECT` and refuses anything else at startup.
 - **Read only:** a separate database login with read access to the views you release, nothing else.
 - **Credentials stay with you** (only in `.env`, never logged, never sent).
@@ -17,17 +17,18 @@ encrypted to Norto.
 
 Requirement: a server with Docker (Linux, amd64 or arm64) that reaches the database and `connect.norto.ai:443`.
 
-1. **Create login and views.** Examples for Dynamics AX (SQL Server) and Odoo (Postgres) are at the top of
-   `connector.dynamics-ax.yml` and `connector.odoo.yml`.
-   The simplest way is to list only the view names under `tables:` in `connector.yml`; the connector sends them
-   unchanged and Norto filters what it needs.
-2. **Get the files** (from the latest [release](../../releases/latest)):
+1. **Create views and a read-only login.** The views contain what you release to Norto, with any columns; Norto
+   picks what it needs. The login may only read these views. No queries or field mapping needed on your side.
+2. **Get the files** (from the latest [release](../../releases/latest)). If Norto already sent you a
+   `connector.yml`, keep that one and skip the last line:
    ```bash
    mkdir norto-connector && cd norto-connector
    curl -LO https://github.com/Friedrich-X/norto-connector/releases/latest/download/compose.yml
    curl -L -o .env https://github.com/Friedrich-X/norto-connector/releases/latest/download/env.example
    curl -L -o connector.yml https://github.com/Friedrich-X/norto-connector/releases/latest/download/connector.dynamics-ax.yml
    ```
+   In `connector.yml`, list your view names under `tables:` (for Odoo/Postgres use `connector.odoo.yml`). The SQL for
+   the login is at the top of the file.
 3. **Fill in `.env`:** database access and the **enrollment code** from Norto, Settings, Integrations
    (`NORTO_ENROLL_CODE`, valid for 1 hour). Put the password in single quotes if it contains `$` or `#`.
 4. **Check without sending anything:**

@@ -1,14 +1,19 @@
-# Odoo on Postgres. Views with the Norto field names, then no mapping is needed:
-#   CREATE VIEW norto_suppliers AS
-#     SELECT p.ref AS erp_number, p.name, c.code AS country_code, p.vat AS vat_id,
-#            p.street, p.zip AS postal_code, p.city, NOT p.active AS blocked
-#     FROM res_partner p LEFT JOIN res_country c ON c.id = p.country_id
-#     WHERE p.supplier_rank > 0 AND p.ref IS NOT NULL;
-#   CREATE ROLE norto_read LOGIN PASSWORD '...'; GRANT SELECT ON norto_suppliers TO norto_read;
-datasets:
-  suppliers:
-    query: SELECT * FROM norto_suppliers
-  materials:
-    query: SELECT * FROM norto_materials
-  sources:
-    query: SELECT * FROM norto_sources
+# Odoo on Postgres.
+#
+# 1. Create the views you want to release to Norto (any columns, Norto picks what it needs), e.g.
+#      CREATE VIEW norto_suppliers AS
+#        SELECT p.ref, p.name, c.code AS country, p.vat, p.street, p.zip, p.city, p.active
+#        FROM res_partner p LEFT JOIN res_country c ON c.id = p.country_id
+#        WHERE p.supplier_rank > 0;
+# 2. Create a role that may only read these views:
+#      CREATE ROLE norto_read LOGIN PASSWORD '...';
+#      GRANT SELECT ON norto_suppliers, norto_materials TO norto_read;
+# 3. List the views below. That is all: the connector sends them unchanged, Norto sorts them in.
+tables:
+  - norto_suppliers
+  - norto_materials
+
+# Alternative, only if Norto asks for it: one query per dataset instead of tables.
+# datasets:
+#   suppliers:
+#     query: SELECT * FROM norto_suppliers
